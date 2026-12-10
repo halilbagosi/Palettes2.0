@@ -4,17 +4,24 @@
 //
 //  The link Share sends for a palette or a color:
 //  https://palettes.halilbagosi.com/p/#<data> (palette) or /c/#<data> (color).
-//  <data> is base64url JSON holding the colors themselves, so no server
+//  <data> is base64url bytes holding the colors themselves, so no server
 //  stores anything, and the fragment never even reaches the web server.
 //
 //  With Palettes installed, iOS opens the link in the app (Associated
 //  Domains: applinks:palettes.halilbagosi.com), which shows it for Save or
 //  Discard. Without it, the web page at that path sends the person to the
-//  App Store. The page decodes the same JSON (see the palettes-app repo).
+//  App Store. The page decodes the same bytes (see the palettes-app repo).
 //
-//  JSON, version 1, short keys to keep links short:
+//  Version 2, what Share writes (packed bytes, about half the length of v1):
+//    0x02, [palette name], then per color: R G B, name, role
+//  A name is a LEB128 length then UTF-8 (length 0 = none); the palette name
+//  is absent for a color. The role is one byte: 0 none, 1–10 one of
+//  `standardRoles` (that order is frozen: links depend on it), 0xFF a custom
+//  name follows.
+//
+//  Version 1 (Build 3 and earlier; still read): JSON with short keys,
 //    {"v":1,"n":"Kyoto Dusk","c":[{"h":"F2A65A","n":"Lantern Glow","r":"Accent"}]}
-//  "n" at the top is the palette name (absent for a color); "r" is optional.
+//  Its bytes always start with "{", which v2's 0x02 never collides with.
 //
 
 import Foundation
@@ -41,8 +48,12 @@ nonisolated struct SharedLink: Equatable, Sendable, Identifiable {
     static let host = "palettes.halilbagosi.com"
     /// Same cap as PaletteDraft.maximumColors; anything past it is dropped.
     static let maximumSwatches = 20
-    /// Names are cut to this when read, so a crafted link can't flood the UI.
+    /// Names are cut to this when written and when read, so links stay short
+    /// and a crafted link can't flood the UI.
     static let maximumNameLength = 80
+    /// v2 role byte n (1...) is standardRoles[n - 1]. Frozen: append only.
+    static let standardRoles = ["Primary", "Secondary", "Accent", "Background", "Surface",
+                                "Text", "Error", "Success", "Warning", "Border"]
 
     static func == (lhs: SharedLink, rhs: SharedLink) -> Bool {
         lhs.kind == rhs.kind && lhs.name == rhs.name && lhs.swatches == rhs.swatches
@@ -63,7 +74,7 @@ nonisolated struct SharedLink: Equatable, Sendable, Identifiable {
         components.scheme = "https"
         components.host = Self.host
         components.path = "/\(kind.rawValue)/"
-        components.fragment = Self.encode(payload)
+        components.fragment = Self.base64URL(packed)
         return components.url!
     }
 
@@ -87,7 +98,7 @@ nonisolated struct SharedLink: Equatable, Sendable, Identifiable {
         }
         guard let kind = Kind(rawValue: kindToken.lowercased()),
               let fragment = url.fragment(percentEncoded: false), !fragment.isEmpty,
-              let payload = Self.decode(fragment)
+              let payload = Self.decode(fragment, kind: kind)
         else { return nil }
 
         let swatches = payload.c.prefix(Self.maximumSwatches).compactMap { raw -> Swatch? in
@@ -114,6 +125,7 @@ nonisolated struct SharedLink: Equatable, Sendable, Identifiable {
 
     // MARK: - Payload
 
+    /// What either version decodes to, before validation.
     private struct Payload: Codable {
         struct RawSwatch: Codable {
             var h: String
@@ -125,39 +137,110 @@ nonisolated struct SharedLink: Equatable, Sendable, Identifiable {
         var c: [RawSwatch]
     }
 
-    private var payload: Payload {
-        Payload(
-            v: 1,
-            n: kind == .palette ? name : nil,
-            c: swatches.map { swatch in
-                let bare = swatch.hex.hasPrefix("#") ? String(swatch.hex.dropFirst()) : swatch.hex
-                return .init(h: bare.uppercased(), n: swatch.name, r: swatch.role)
+    /// The v2 bytes for this link.
+    private var packed: Data {
+        var out = Data([2])
+        if kind == .palette { Self.append(name: name, to: &out) }
+        // A hex that doesn't parse is left out, as reading would drop it anyway.
+        for swatch in swatches {
+            guard let rgb = HexRGB.components(swatch.hex) else { continue }
+            out.append(contentsOf: [rgb.r, rgb.g, rgb.b].map { UInt8(clamping: $0) })
+            Self.append(name: swatch.name, to: &out)
+            if let role = swatch.role, !role.isEmpty {
+                if let index = Self.standardRoles.firstIndex(of: role) {
+                    out.append(UInt8(index + 1))
+                } else {
+                    out.append(0xFF)
+                    Self.append(name: role, to: &out)
+                }
+            } else {
+                out.append(0)
             }
-        )
+        }
+        return out
     }
 
-    private static func encode(_ payload: Payload) -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = (try? encoder.encode(payload)) ?? Data()
-        return data.base64EncodedString()
+    private static func append(name: String, to out: inout Data) {
+        let bytes = Data(String(name.prefix(maximumNameLength)).utf8)
+        var length = bytes.count
+        repeat {
+            let low = UInt8(length & 0x7F)
+            length >>= 7
+            out.append(length > 0 ? low | 0x80 : low)
+        } while length > 0
+        out.append(bytes)
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
     }
 
-    private static func decode(_ fragment: String) -> Payload? {
+    private static func decode(_ fragment: String, kind: Kind) -> Payload? {
         // 20 swatches with long names stay well under this.
         guard fragment.count <= 16_000 else { return nil }
         var base64 = fragment
             .replacingOccurrences(of: "-", with: "+")
             .replacingOccurrences(of: "_", with: "/")
         base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
-        guard let data = Data(base64Encoded: base64),
-              let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              payload.v == 1
-        else { return nil }
-        return payload
+        guard let data = Data(base64Encoded: base64), let first = data.first else { return nil }
+        switch first {
+        case 2:
+            return unpack(data, kind: kind)
+        case UInt8(ascii: "{"):
+            guard let payload = try? JSONDecoder().decode(Payload.self, from: data), payload.v == 1 else { return nil }
+            return payload
+        default:
+            return nil
+        }
+    }
+
+    /// Reads v2 bytes; nil if they're cut short or malformed.
+    private static func unpack(_ data: Data, kind: Kind) -> Payload? {
+        let bytes = [UInt8](data)
+        var at = 1
+
+        func byte() -> UInt8? {
+            guard at < bytes.count else { return nil }
+            defer { at += 1 }
+            return bytes[at]
+        }
+        func text() -> String?? {
+            var length = 0, shift = 0
+            while true {
+                guard let b = byte(), shift < 28 else { return nil }
+                length |= Int(b & 0x7F) << shift
+                shift += 7
+                if b & 0x80 == 0 { break }
+            }
+            guard length <= bytes.count - at else { return nil }
+            defer { at += length }
+            return length == 0 ? .some(nil) : String(decoding: bytes[at..<at + length], as: UTF8.self)
+        }
+
+        var paletteName: String?
+        if kind == .palette {
+            guard let name = text() else { return nil }
+            paletteName = name
+        }
+        var swatches: [Payload.RawSwatch] = []
+        while at < bytes.count {
+            guard let r = byte(), let g = byte(), let b = byte(),
+                  let name = text(), let roleByte = byte() else { return nil }
+            var role: String?
+            switch roleByte {
+            case 0: role = nil
+            case 0xFF:
+                guard let custom = text() else { return nil }
+                role = custom
+            case 1...UInt8(standardRoles.count): role = standardRoles[Int(roleByte) - 1]
+            default: return nil
+            }
+            swatches.append(.init(h: String(format: "%02X%02X%02X", r, g, b), n: name, r: role))
+        }
+        return Payload(v: 2, n: paletteName, c: swatches)
     }
 
     /// "#RRGGBB" for 6 hex digits (with or without "#"), else nil.

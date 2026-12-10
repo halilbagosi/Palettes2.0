@@ -82,6 +82,50 @@ final class SharedLinkTests: XCTestCase {
         XCTAssertEqual(read.swatches[0].name, "#112233")
         XCTAssertNil(read.swatches[0].role)
     }
+
+    /// A v1 (JSON) link, as Build 3 and earlier shared it, still opens.
+    func testReadsVersion1Links() {
+        let v1 = "eyJjIjpbeyJoIjoiRjJBNjVBIiwibiI6IkxhbnRlcm4gR2xvdyIsInIiOiJBY2NlbnQifSx7ImgiOiJDODU1M0QiLCJuIjoiVGVtcGxlIFJlZCJ9LHsiaCI6IjVCMzc1OCIsIm4iOiJQbHVtLCBTaGFkb3cgLyDntKsg8J-MmSIsInIiOiJUZXh0In1dLCJuIjoiS3lvdG8gRHVzayIsInYiOjF9"
+        let read = SharedLink(url: URL(string: "https://palettes.halilbagosi.com/p/#\(v1)")!)
+        XCTAssertEqual(read, kyoto.normalizedForComparison)
+    }
+
+    func testLinksAreAtMostHalfTheVersion1Length() {
+        let v1Length = 220 // the fixture above
+        let fragment = try! XCTUnwrap(kyoto.url.fragment())
+        XCTAssertLessThanOrEqual(fragment.count, v1Length / 2, fragment)
+    }
+
+    /// The exact v2 bytes. The palettes-app web page decodes this format
+    /// too, so a change here must ship there first.
+    func testVersion2FormatIsPinned() {
+        XCTAssertEqual(kyoto.url.fragment(), "AgpLeW90byBEdXNr8qZaDExhbnRlcm4gR2xvdwPIVT0KVGVtcGxlIFJlZABbN1gXUGx1bSwgU2hhZG93IC8g57SrIPCfjJkG")
+        XCTAssertEqual(SharedLink.color(name: "Sea Glass", hex: "#9AD1D4").url.fragment(), "AprR1AlTZWEgR2xhc3MA")
+    }
+
+    func testCustomRolesRoundTrip() {
+        let link = SharedLink.palette(name: "Brand", swatches: [
+            .init(hex: "#010203", name: "Ink", role: "Brand Blue 2"),
+            .init(hex: "#FFFFFF", name: "Paper", role: "Border"),
+        ])
+        XCTAssertEqual(SharedLink(url: link.url)?.swatches.map(\.role), ["Brand Blue 2", "Border"])
+    }
+
+    func testLongNamesUseMultiByteLengths() {
+        let name = String(repeating: "紫", count: 80) // 240 UTF-8 bytes
+        let link = SharedLink.palette(name: name, swatches: [.init(hex: "#123456", name: name, role: nil)])
+        let read = try! XCTUnwrap(SharedLink(url: link.url))
+        XCTAssertEqual(read.name, name)
+        XCTAssertEqual(read.swatches[0].name, name)
+    }
+
+    func testTruncatedLinkIsRejected() {
+        let fragment = kyoto.url.fragment()!
+        for cut in [4, 8, 12, 20] {
+            let short = String(fragment.dropLast(cut))
+            XCTAssertNil(SharedLink(url: URL(string: "https://palettes.halilbagosi.com/p/#\(short)")!), "cut \(cut)")
+        }
+    }
 }
 
 private extension SharedLink {
