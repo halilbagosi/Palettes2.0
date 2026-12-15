@@ -1,0 +1,153 @@
+//
+//  WhatsNew.swift
+//  Palettes
+//
+//  The What's New card: which release it describes, whether it has been seen,
+//  and its pages. It is for people updating: on a fresh install onboarding
+//  already shows the app as it is now, so finishing onboarding marks the
+//  current release seen and What's New never follows it. Settings ▸ Help ▸
+//  What's New shows it again at any time.
+//
+
+import Foundation
+import SwiftUI
+
+enum WhatsNew {
+    static let seenReleaseKey = "whatsNewSeenRelease"
+
+    /// The release the pages describe. Bump it together with the pages, and
+    /// everyone who has seen an older card sees the new one once.
+    static let release = "1.4"
+
+    /// True until this release's card has been seen. A newer release seen
+    /// (after a downgrade) counts as seen: its pages covered this one.
+    static func isUnseen(seenRelease: String?, release: String = release) -> Bool {
+        guard let seenRelease, !seenRelease.isEmpty else { return true }
+        return seenRelease.compare(release, options: .numeric) == .orderedAscending
+    }
+
+    /// At launch: only for someone who finished onboarding on an earlier
+    /// launch. Anyone else is about to go through onboarding instead.
+    static func shouldPresentAtLaunch(hasCompletedOnboarding: Bool, seenRelease: String?,
+                                      release: String = release) -> Bool {
+        hasCompletedOnboarding && isUnseen(seenRelease: seenRelease, release: release)
+    }
+
+    static func shouldPresentAtLaunch(_ defaults: UserDefaults = .standard) -> Bool {
+        shouldPresentAtLaunch(
+            hasCompletedOnboarding: defaults.bool(forKey: OnboardingKeys.didComplete),
+            seenRelease: defaults.string(forKey: seenReleaseKey)
+        )
+    }
+
+    /// Records this release as seen: the card was closed, or onboarding
+    /// already showed everything in it.
+    static func markSeen(_ defaults: UserDefaults = .standard, release: String = release) {
+        guard isUnseen(seenRelease: defaults.string(forKey: seenReleaseKey), release: release) else { return }
+        defaults.set(release, forKey: seenReleaseKey)
+    }
+
+    /// The pages for this device: the generation pages only where the
+    /// Generate tab exists.
+    static func pages(includesGeneration: Bool) -> [WhatsNewPage] {
+        WhatsNewPage.all.filter { includesGeneration || !$0.needsGeneration }
+    }
+}
+
+/// A screen recording or still of the app shown on a What's New page.
+struct WhatsNewMedia: Equatable {
+    /// Bundled as `<name>-light.mp4` and `<name>-dark.mp4`; the asset
+    /// catalog's `<name>` image is its first frame, shown before it plays,
+    /// with Reduce Motion, or if the recording is missing.
+    let name: String
+    /// How far the shot is magnified inside the phone, about `focus`.
+    var zoom: CGFloat = 1
+    var focus: UnitPoint = .center
+
+    func clipURL(for colorScheme: ColorScheme) -> URL? {
+        Bundle.main.url(forResource: "\(name)-\(colorScheme == .dark ? "dark" : "light")", withExtension: "mp4")
+    }
+}
+
+/// One line of the last page's list.
+struct WhatsNewNote: Identifiable, Equatable {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let detail: String
+    var id: String { title }
+}
+
+struct WhatsNewPage: Identifiable, Equatable {
+    enum Content: Equatable {
+        case media(WhatsNewMedia)
+        case notes([WhatsNewNote])
+    }
+
+    let id: String
+    let title: String
+    let subtitle: String
+    let content: Content
+    /// About the Generate tab, which only Apple Intelligence devices have.
+    var needsGeneration = false
+
+    var media: WhatsNewMedia? {
+        if case .media(let media) = content { return media }
+        return nil
+    }
+
+    static let all: [WhatsNewPage] = [pickMore, zoom, keepPhoto, engine, modes, more]
+
+    static let pickMore = WhatsNewPage(
+        id: "pick-more",
+        title: "Pick as Many Colors as You Like",
+        subtitle: "Tap + in the photo picker to add another color, up to 20 per palette. Touch and hold one to remove it.",
+        content: .media(WhatsNewMedia(name: "WhatsNewPickMore"))
+    )
+
+    static let zoom = WhatsNewPage(
+        id: "zoom",
+        title: "Zoom In on Your Photo",
+        subtitle: "Pinch the photo to zoom in and pick the exact spot you want, just like in onboarding.",
+        content: .media(WhatsNewMedia(name: "WhatsNewZoom"))
+    )
+
+    static let keepPhoto = WhatsNewPage(
+        id: "keep-photo",
+        title: "Your Photo Stays With the Palette",
+        subtitle: "Palettes made from a photo keep it. Edit one and tap Pick to choose colors from the original again.",
+        content: .media(WhatsNewMedia(name: "WhatsNewKeepPhoto"))
+    )
+
+    static let engine = WhatsNewPage(
+        id: "engine",
+        title: "A Rebuilt Generation Engine",
+        subtitle: "Generated palettes follow a balanced 60-30-10 structure, with cleaner colors and names that match them.",
+        content: .media(WhatsNewMedia(name: "WhatsNewEngine")),
+        needsGeneration: true
+    )
+
+    static let modes = WhatsNewPage(
+        id: "modes",
+        title: "New Generation Modes",
+        subtitle: "Pick a style in Generate's Mode menu, like Pastel, Earthy, Jewel Tones, Midnight or Neon, or let Auto choose the best fit.",
+        content: .media(WhatsNewMedia(name: "WhatsNewModes")),
+        needsGeneration: true
+    )
+
+    static let more = WhatsNewPage(
+        id: "more",
+        title: "And More",
+        subtitle: "Small touches across the app.",
+        content: .notes([
+            WhatsNewNote(symbol: "dock.rectangle", tint: .blue, title: "Tab Bar Labels",
+                         detail: "Show icons alone in Settings ▸ Customize."),
+            WhatsNewNote(symbol: "star.fill", tint: .yellow, title: "Favorites at a Glance",
+                         detail: "Every library card has a favorite star."),
+            WhatsNewNote(symbol: "link", tint: .green, title: "Shorter Share Links",
+                         detail: "Shared palettes and colors make links under half as long."),
+            WhatsNewNote(symbol: "sparkles", tint: .purple, title: "How It Was Made",
+                         detail: "Generated palettes and colors show the vibe or mode behind them."),
+        ])
+    )
+}

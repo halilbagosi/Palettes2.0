@@ -5,7 +5,8 @@ import SwiftUI
 /// image. A crosshair is drawn at the *exact* sampled point and the touch is
 /// clamped to the on-screen image rect, so "where the finger is" always matches
 /// the sampled color — including at the edges. Pinching zooms and pans the
-/// photo for finer picking. A liquid-glass panel floats over the photo showing
+/// photo for finer picking; zoomed, it spreads to the screen's edges, under
+/// the bar and the panel. A liquid-glass panel floats over the photo showing
 /// the live color.
 struct PhotoColorPickerView: View {
     let image: UIImage
@@ -39,6 +40,9 @@ struct PhotoColorPickerView: View {
     @State private var isTouching = false
     @State private var sampler: ImageColorExtractor.PixelSampler?
     @State private var dragVelocity: CGSize = .zero   // finger speed → bubble squish physics
+    /// The screen's safe area, read beside the full-screen stage (inside it
+    /// the insets read as zero).
+    @State private var safeInsets = EdgeInsets()
 
     private struct Selection {
         var rgb: (r: Double, g: Double, b: Double)
@@ -58,91 +62,107 @@ struct PhotoColorPickerView: View {
 
     var body: some View {
         NavigationStack {
-            GeometryReader { geo in
-                // The adaptive stage keeps the photo clear of the bottom panel.
-                let stage = adaptiveStage ? CGSize(width: geo.size.width, height: max(0, geo.size.height - 130)) : geo.size
-                // Where the photo rests, and where it is drawn once zoomed.
-                let base = PhotoLoupeGeometry.imageRect(imageSize: image.size, in: stage)
-                let rect = zoom.rect(for: base)
-                let window = CGRect(origin: .zero, size: stage)
-                let bounds = CGRect(origin: .zero, size: geo.size)
+            // Full screen, so a zoomed photo reaches the edges; the safe area
+            // is still read to rest the photo inside it.
+            ZStack {
+                Color.clear
+                    .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
+                GeometryReader { geo in
+                    let insets = safeInsets
+                    // The adaptive stage keeps the resting photo clear of the bottom panel.
+                    let clear = CGRect(
+                        x: insets.leading, y: insets.top,
+                        width: max(0, geo.size.width - insets.leading - insets.trailing),
+                        height: max(0, geo.size.height - insets.top - insets.bottom - (adaptiveStage ? 130 : 0))
+                    )
+                    // Where the photo rests, and where it is drawn once zoomed.
+                    let base = PhotoLoupeGeometry.imageRect(imageSize: image.size, in: clear.size)
+                        .offsetBy(dx: clear.minX, dy: clear.minY)
+                    let rect = zoom.rect(for: base)
+                    let window = CGRect(origin: .zero, size: geo.size)
+                    let bounds = window
 
-                ZStack {
-                    (adaptiveStage && colorScheme == .light ? Color.white : Color.black).ignoresSafeArea()
+                    ZStack {
+                        (adaptiveStage && colorScheme == .light ? Color.white : Color.black).ignoresSafeArea()
 
-                    photo(in: base, container: geo.size)
-                        .accessibilityLabel("Photo")
-                        .accessibilityHint("Use the actions to pick the center or the suggested color, or double-tap and hold, then drag. Pinch to zoom.")
-                        .accessibilityZoomAction { action in
-                            let center = CGPoint(x: window.midX, y: window.midY)
-                            zoom.pinch(by: action.direction == .zoomIn ? 2 : 0.5, from: center, to: center,
-                                       base: base, window: window)
-                        }
-                        .accessibilityAction(named: "Pick Color at Center") {
-                            sample(at: CGPoint(x: window.midX, y: window.midY), in: rect, visible: bounds)
-                            currentName = ColorNamer.name(forHex: String(currentHex.dropFirst()))
-                            UIAccessibility.post(notification: .announcement, argument: "Selected \(currentName.isEmpty ? currentHex : currentName), \(currentHex)")
-                        }
-                        .accessibilityActions {
-                            if let seed = initialRGB, !hasSample {
-                                Button("Use Suggested Color") {
-                                    currentRGB = seed
-                                    hasSample = true
-                                    sampledPoint = nil
-                                    currentName = ColorNamer.name(forHex: String(currentHex.dropFirst()))
-                                    UIAccessibility.post(notification: .announcement, argument: "Selected \(currentName.isEmpty ? currentHex : currentName), \(currentHex)")
+                        photo(in: base)
+                            .accessibilityLabel("Photo")
+                            .accessibilityHint("Use the actions to pick the center or the suggested color, or double-tap and hold, then drag. Pinch to zoom.")
+                            .accessibilityZoomAction { action in
+                                let center = CGPoint(x: clear.midX, y: clear.midY)
+                                zoom.pinch(by: action.direction == .zoomIn ? 2 : 0.5, from: center, to: center,
+                                           base: base, window: window)
+                            }
+                            .accessibilityAction(named: "Pick Color at Center") {
+                                sample(at: CGPoint(x: clear.midX, y: clear.midY), in: rect, visible: bounds)
+                                currentName = ColorNamer.name(forHex: String(currentHex.dropFirst()))
+                                UIAccessibility.post(notification: .announcement, argument: "Selected \(currentName.isEmpty ? currentHex : currentName), \(currentHex)")
+                            }
+                            .accessibilityActions {
+                                if let seed = initialRGB, !hasSample {
+                                    Button("Use Suggested Color") {
+                                        currentRGB = seed
+                                        hasSample = true
+                                        sampledPoint = nil
+                                        currentName = ColorNamer.name(forHex: String(currentHex.dropFirst()))
+                                        UIAccessibility.post(notification: .announcement, argument: "Selected \(currentName.isEmpty ? currentHex : currentName), \(currentHex)")
+                                    }
                                 }
                             }
+
+                        // The drag layer sits under the panel, so the panel's own
+                        // controls (the system color picker) still get their taps.
+                        PhotoTouchLayer(
+                            onSample: { location, velocity in
+                                if !isTouching {
+                                    isTouching = true
+                                    beforeTouch = Selection(rgb: currentRGB, name: currentName,
+                                                            hasSample: hasSample, point: sampledPoint)
+                                }
+                                dragVelocity = velocity
+                                sample(at: location, in: rect, visible: bounds)
+                            },
+                            onSampleEnded: {
+                                isTouching = false
+                                dragVelocity = .zero   // let the bubble spring back / bounce
+                                currentName = ColorNamer.name(forHex: String(currentHex.dropFirst()))
+                            },
+                            onPinchBegan: { wasTap in
+                                // The first finger of a pinch isn't a pick: put the selection back.
+                                if wasTap, let before = beforeTouch {
+                                    currentRGB = before.rgb
+                                    currentName = before.name
+                                    hasSample = before.hasSample
+                                    sampledPoint = before.point
+                                }
+                            },
+                            onPinch: { factor, previous, current in
+                                zoom.pinch(by: factor, from: previous, to: current, base: base, window: window)
+                            }
+                        )
+                        .accessibilityHidden(true)
+
+                        // The marker rides the photo, so it stays on the sampled spot while zooming.
+                        if let point = sampledPoint {
+                            PhotoSampleMarker(color: currentColor, dragVelocity: dragVelocity)
+                                .position(PhotoPinGeometry.position(of: point, in: rect))
                         }
 
-                    // The drag layer sits under the panel, so the panel's own
-                    // controls (the system color picker) still get their taps.
-                    PhotoTouchLayer(
-                        onSample: { location, velocity in
-                            if !isTouching {
-                                isTouching = true
-                                beforeTouch = Selection(rgb: currentRGB, name: currentName,
-                                                        hasSample: hasSample, point: sampledPoint)
-                            }
-                            dragVelocity = velocity
-                            sample(at: location, in: rect, visible: bounds)
-                        },
-                        onSampleEnded: {
-                            isTouching = false
-                            dragVelocity = .zero   // let the bubble spring back / bounce
-                            currentName = ColorNamer.name(forHex: String(currentHex.dropFirst()))
-                        },
-                        onPinchBegan: { wasTap in
-                            // The first finger of a pinch isn't a pick: put the selection back.
-                            if wasTap, let before = beforeTouch {
-                                currentRGB = before.rgb
-                                currentName = before.name
-                                hasSample = before.hasSample
-                                sampledPoint = before.point
-                            }
-                        },
-                        onPinch: { factor, previous, current in
-                            zoom.pinch(by: factor, from: previous, to: current, base: base, window: window)
+                        VStack {
+                            Spacer()
+                            previewPanel
+                                .padding(.leading, insets.leading + 16)
+                                .padding(.trailing, insets.trailing + 16)
+                                .padding(.bottom, insets.bottom + 24)
                         }
-                    )
-                    .accessibilityHidden(true)
-
-                    // The marker rides the photo, so it stays on the sampled spot while zooming.
-                    if let point = sampledPoint {
-                        PhotoSampleMarker(color: currentColor, dragVelocity: dragVelocity)
-                            .position(PhotoPinGeometry.position(of: point, in: rect))
                     }
-
-                    VStack {
-                        Spacer()
-                        previewPanel
-                            .padding(.horizontal)
-                            .padding(.bottom, 24)
-                    }
+                    // The first layout can be empty; place the marker once the photo has a size.
+                    .onAppear { placeInitialMarker(in: base) }
+                    .onChange(of: base.size) { _, _ in placeInitialMarker(in: base) }
+                    // A new screen size (rotation, a resized window) starts unzoomed.
+                    .onChange(of: geo.size) { _, _ in zoom = PhotoZoom() }
                 }
-                // The first layout can be empty; place the marker once the photo has a size.
-                .onAppear { placeInitialMarker(in: base) }
-                .onChange(of: base.size) { _, _ in placeInitialMarker(in: base) }
+                .ignoresSafeArea()
             }
             .navigationTitle("Pick Color")
             .navigationBarTitleDisplayMode(.inline)
@@ -179,25 +199,14 @@ struct PhotoColorPickerView: View {
         if let onClose { onClose() } else { dismiss() }
     }
 
-    /// The photo, aspect-fit and zoomed about its own center. On the adaptive
-    /// stage it is drawn in its own (unzoomed) rect.
-    @ViewBuilder
-    private func photo(in rect: CGRect, container: CGSize) -> some View {
-        if adaptiveStage {
-            Image(uiImage: image)
-                .resizable()
-                .frame(width: rect.width, height: rect.height)
-                .scaleEffect(zoom.scale)
-                .position(x: rect.midX, y: rect.midY)
-                .offset(zoom.offset)
-        } else {
-            Image(uiImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: container.width, height: container.height)
-                .scaleEffect(zoom.scale)
-                .offset(zoom.offset)
-        }
+    /// The photo in its resting rect, zoomed about its own center.
+    private func photo(in rect: CGRect) -> some View {
+        Image(uiImage: image)
+            .resizable()
+            .frame(width: rect.width, height: rect.height)
+            .scaleEffect(zoom.scale)
+            .position(x: rect.midX, y: rect.midY)
+            .offset(zoom.offset)
     }
 
     // MARK: - Sampling

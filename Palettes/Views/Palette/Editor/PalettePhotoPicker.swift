@@ -4,27 +4,53 @@
 //
 //  Scan's full-screen picker: the photo on onboarding's plain stage, with the
 //  palette colors that came from it (not those added another way) as a
-//  numbered strip under it. One color is selected at a time (the
-//  first to begin with); the glass loupe sits where that color was picked, and
-//  touching the photo moves it there. Tapping another band moves the loupe to
-//  that color. There is nothing to confirm per color: ✓ keeps every move, ✕
-//  drops them. Presented full screen, never in a scroll view, so the drag is
-//  reliable.
+//  numbered strip under it. One color is selected at a time (the first to
+//  begin with); the glass loupe sits where that color was picked, and
+//  touching the photo moves it there. Two fingers pinch to zoom and pan the
+//  photo, as in onboarding's picker. Tapping another band moves the loupe to
+//  that color; + adds a new color (as many as the palette has room for) and
+//  a band's menu removes one. There is nothing to confirm per color: ✓ keeps
+//  every change, ✕ drops them. Presented full screen, never in a scroll
+//  view, so the drag is reliable. The photo rests between the bar and the
+//  strip; zoomed, it spreads to the screen's edges, under both.
 //
 
 import SwiftUI
 
+/// What the picker hands back on ✓.
+struct PalettePhotoPickResult {
+    /// Colors already in the palette that were moved, with their new values.
+    var changed: [PaletteColor] = []
+    /// New colors, in strip order.
+    var added: [PaletteColor] = []
+    /// Palette colors taken out in the picker.
+    var removed: Set<UUID> = []
+    /// Where every color left in the strip sits on the photo.
+    var points: [UUID: CGPoint] = [:]
+}
+
 struct PalettePhotoPicker: View {
     let image: UIImage
     let sampler: ImageColorExtractor.PixelSampler?
-    /// The colors that were moved, with their new values, and where every
-    /// color now sits on the photo.
-    var onDone: (_ picked: [PaletteColor], _ points: [UUID: CGPoint]) -> Void
+    /// How many colors the strip may hold: the palette's room, less the
+    /// colors it has from elsewhere.
+    let capacity: Int
+    var onDone: (PalettePhotoPickResult) -> Void
 
-    private struct Entry {
+    private struct Entry: Identifiable {
         var color: PaletteColor
         var point: CGPoint
         var moved = false
+        /// Added here; not in the palette yet.
+        var isNew = false
+        var id: UUID { color.id }
+    }
+
+    /// The selected entry before the touch in progress, put back if that
+    /// touch turns out to be the first finger of a pinch.
+    private struct BeforeTouch {
+        let index: Int
+        let entry: Entry
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -32,18 +58,38 @@ struct PalettePhotoPicker: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var entries: [Entry]
+    @State private var removed: Set<UUID> = []
     @State private var selected = 0
+    /// The band the strip is scrolled to.
+    @State private var scrolledBand: UUID?
     @State private var dragVelocity: CGSize = .zero
+    @State private var zoom = PhotoZoom()
+    @State private var beforeTouch: BeforeTouch?
+    @State private var isTouching = false
+    /// The photo's resting rect and the screen area clear of the bar and the
+    /// strip, for + to place a new color in view.
+    @State private var stage: (base: CGRect, clear: CGRect) = (.zero, .zero)
+    /// The strip panel's height, which the photo rests above. Starts at its
+    /// usual height so the first layout doesn't jump.
+    @State private var panelHeight: CGFloat = 122
+    /// The screen's safe area, read beside the full-screen stage (inside it
+    /// the insets read as zero).
+    @State private var safeInsets = EdgeInsets()
+
+    /// Bands shown side by side before the strip scrolls.
+    private static let visibleBands = 7
 
     init(
         image: UIImage,
         sampler: ImageColorExtractor.PixelSampler?,
         colors: [PaletteColor],
         points: [UUID: CGPoint],
-        onDone: @escaping ([PaletteColor], [UUID: CGPoint]) -> Void
+        capacity: Int = PaletteDraft.maximumColors,
+        onDone: @escaping (PalettePhotoPickResult) -> Void
     ) {
         self.image = image
         self.sampler = sampler
+        self.capacity = capacity
         self.onDone = onDone
         _entries = State(initialValue: colors.map {
             Entry(color: $0, point: points[$0.id] ?? CGPoint(x: 0.5, y: 0.5))
@@ -53,6 +99,8 @@ struct PalettePhotoPicker: View {
     private var current: Entry? {
         entries.indices.contains(selected) ? entries[selected] : nil
     }
+
+    private var canAdd: Bool { entries.count < capacity }
 
     /// The selected color's hex is another color's too; ✓ keeps that one as it was.
     private var isDuplicate: Bool {
@@ -64,48 +112,32 @@ struct PalettePhotoPicker: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
+            // Full screen, so a zoomed photo reaches the edges; the safe area
+            // is still read to rest the photo between the bar and the strip.
+            ZStack {
+                Color.clear
+                    .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
                 GeometryReader { geo in
-                    let rect = PhotoLoupeGeometry.imageRect(imageSize: image.size, in: geo.size)
-                    ZStack {
-                        Image(uiImage: image)
-                            .resizable()
-                            .frame(width: rect.width, height: rect.height)
-                            .position(x: rect.midX, y: rect.midY)
-                            .accessibilityLabel("Photo")
-                            .accessibilityHint("Swipe up or down to move the selected color's marker right or left.")
-                            .accessibilityAdjustableAction { direction in
-                                switch direction {
-                                case .increment: nudge(by: 1)
-                                case .decrement: nudge(by: -1)
-                                @unknown default: break
-                                }
-                            }
-
-                        if let current {
-                            PhotoSampleMarker(color: current.color.color, dragVelocity: dragVelocity)
-                                .position(PhotoPinGeometry.position(of: current.point, in: rect))
-                        }
-                    }
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                dragVelocity = value.velocity
-                                sample(at: value.location, in: rect)
-                            }
-                            .onEnded { _ in
-                                dragVelocity = .zero
-                                nameCurrent()
-                            }
+                    let insets = safeInsets
+                    let window = CGRect(origin: .zero, size: geo.size)
+                    let bottom = insets.bottom + 24 + panelHeight + 12
+                    let clear = CGRect(
+                        x: insets.leading, y: insets.top,
+                        width: max(0, geo.size.width - insets.leading - insets.trailing),
+                        height: max(0, geo.size.height - insets.top - bottom)
                     )
-                }
 
-                stripPanel
-                    .padding(.horizontal)
-                    .padding(.top, 12)
-                    .padding(.bottom, 24)
+                    ZStack(alignment: .bottom) {
+                        photoStage(clear: clear, window: window)
+
+                        stripPanel
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
+                            .padding(.leading, insets.leading + 16)
+                            .padding(.trailing, insets.trailing + 16)
+                            .padding(.bottom, insets.bottom + 24)
+                    }
+                }
+                .ignoresSafeArea()
             }
             .background((colorScheme == .light ? Color.white : Color.black).ignoresSafeArea())
             .navigationTitle("Pick Colors")
@@ -124,39 +156,95 @@ struct PalettePhotoPicker: View {
         }
     }
 
+    // MARK: - Photo
+
+    /// The photo rests aspect-fit in `clear`; zoomed, it may cover `window`,
+    /// the whole screen.
+    private func photoStage(clear: CGRect, window: CGRect) -> some View {
+        let base = PhotoLoupeGeometry.imageRect(imageSize: image.size, in: clear.size)
+            .offsetBy(dx: clear.minX, dy: clear.minY)
+        let rect = zoom.rect(for: base)
+
+        return ZStack {
+            Image(uiImage: image)
+                .resizable()
+                .frame(width: base.width, height: base.height)
+                .scaleEffect(zoom.scale)
+                .position(x: base.midX, y: base.midY)
+                .offset(zoom.offset)
+                .frame(width: window.width, height: window.height)
+                .accessibilityLabel("Photo")
+                .accessibilityHint("Swipe up or down to move the selected color's marker right or left. Pinch to zoom.")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: nudge(by: 1)
+                    case .decrement: nudge(by: -1)
+                    @unknown default: break
+                    }
+                }
+                .accessibilityZoomAction { action in
+                    let center = CGPoint(x: clear.midX, y: clear.midY)
+                    zoom.pinch(by: action.direction == .zoomIn ? 2 : 0.5, from: center, to: center,
+                               base: base, window: window)
+                }
+
+            PhotoTouchLayer(
+                onSample: { location, velocity in
+                    guard entries.indices.contains(selected) else { return }
+                    if !isTouching {
+                        isTouching = true
+                        beforeTouch = BeforeTouch(index: selected, entry: entries[selected])
+                    }
+                    dragVelocity = velocity
+                    sample(at: location, in: rect, visible: window)
+                },
+                onSampleEnded: {
+                    isTouching = false
+                    dragVelocity = .zero
+                    nameCurrent()
+                },
+                onPinchBegan: { wasTap in
+                    // The first finger of a pinch isn't a pick: put the color back.
+                    if wasTap, let before = beforeTouch, entries.indices.contains(before.index),
+                       entries[before.index].id == before.entry.id {
+                        entries[before.index] = before.entry
+                    }
+                    isTouching = false
+                    dragVelocity = .zero
+                },
+                onPinch: { factor, previous, now in
+                    zoom.pinch(by: factor, from: previous, to: now, base: base, window: window)
+                }
+            )
+            .accessibilityHidden(true)
+
+            // The marker rides the photo, so it stays on its spot while zooming.
+            if let current {
+                let position = PhotoPinGeometry.position(of: current.point, in: rect)
+                if window.insetBy(dx: -1, dy: -1).contains(position) {
+                    PhotoSampleMarker(color: current.color.color, dragVelocity: dragVelocity)
+                        .position(position)
+                }
+            }
+        }
+        .frame(width: window.width, height: window.height)
+        .onAppear { stage = (base, clear) }
+        .onChange(of: base) { _, newBase in stage = (newBase, clear) }
+        // A new screen size (rotation, a resized window) starts unzoomed.
+        .onChange(of: window.size) { _, _ in zoom = PhotoZoom() }
+    }
+
     // MARK: - Strip
 
     private var stripPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let current {
-                HStack(spacing: 8) {
-                    Text(current.color.name.isEmpty ? "Untitled" : current.color.name)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    // The hex and the notice share one slot, so neither moves the strip.
-                    ZStack(alignment: .trailing) {
-                        Text(current.color.hex.uppercased())
-                            .font(.system(.subheadline, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .opacity(isDuplicate ? 0 : 1)
-                        Label("Already in this palette", systemImage: "info.circle")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .opacity(isDuplicate ? 1 : 0)
-                    }
-                    .lineLimit(1)
-                }
-                .accessibilityElement(children: .combine)
-            }
+            header
 
-            HStack(spacing: 0) {
-                ForEach(entries.indices, id: \.self) { index in
-                    band(index)
-                }
+            HStack(spacing: 10) {
+                strip
+                addButton
             }
             .frame(height: 56)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .padding(16)
         // Glass behind the strip, not around it: content inside glass gets a
@@ -166,6 +254,91 @@ struct PalettePhotoPicker: View {
                 .fill(.clear)
                 .liquidGlass(.regular, in: .rect(cornerRadius: 24))
         }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        if let current {
+            HStack(spacing: 8) {
+                Text(current.color.name.isEmpty ? "Untitled" : current.color.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                // The hex and the notice share one slot, so neither moves the strip.
+                ZStack(alignment: .trailing) {
+                    Text(current.color.hex.uppercased())
+                        .font(.system(.subheadline, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .opacity(isDuplicate ? 0 : 1)
+                    Label("Already in this palette", systemImage: "info.circle")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .opacity(isDuplicate ? 1 : 0)
+                }
+                .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Text("Tap + to pick a color from the photo")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    /// Up to `visibleBands` share the width; more scroll sideways, keeping
+    /// the selected band in view.
+    private var strip: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, _ in
+                    band(index)
+                        .containerRelativeFrame(.horizontal, count: min(max(entries.count, 1), Self.visibleBands), spacing: 0)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollPosition(id: $scrolledBand, anchor: .center)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .background {
+            if entries.isEmpty {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onChange(of: selected) { _, index in
+            guard entries.indices.contains(index) else { return }
+            let id = entries[index].id
+            // Once a new band has been laid out; before, the strip can't find it.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(60))
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0)) {
+                    scrolledBand = id
+                }
+            }
+        }
+    }
+
+    private var addButton: some View {
+        Button(action: addColor) {
+            Image(systemName: "plus")
+                .font(.title3.weight(.semibold))
+                .frame(width: 44, height: 56)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(canAdd ? Color.primary : Color.secondary)
+        .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.clear)
+                .liquidGlass(.interactive, in: .rect(cornerRadius: 14))
+        }
+        .disabled(!canAdd)
+        .sensoryFeedback(.increase, trigger: entries.count) { old, new in new > old }
+        .accessibilityLabel("Add Color")
+        .accessibilityHint(canAdd ? "Adds a color from the middle of the photo" : PaletteEditorCopy.fullMessage)
     }
 
     private func band(_ index: Int) -> some View {
@@ -188,9 +361,15 @@ struct PalettePhotoPicker: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) { remove(at: index) } label: {
+                Label("Remove Color", systemImage: "trash")
+            }
+        }
         .accessibilityLabel("Color \(index + 1), \(entry.color.name)")
         .accessibilityValue(entry.color.hex)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAction(named: "Remove Color") { remove(at: index) }
     }
 
     // MARK: - Picking
@@ -203,13 +382,15 @@ struct PalettePhotoPicker: View {
         }
     }
 
-    /// Moves the selected color's loupe to `location` (clamped to the photo)
-    /// and takes the color under it, 1:1 with no animation.
-    private func sample(at location: CGPoint, in rect: CGRect) {
+    /// Moves the selected color's loupe to `location` (clamped to the part of
+    /// the photo on screen) and takes the color under it, 1:1 with no animation.
+    private func sample(at location: CGPoint, in rect: CGRect, visible: CGRect) {
         guard entries.indices.contains(selected) else { return }
+        let shown = rect.intersection(visible)
+        guard !shown.isNull else { return }
         let clamped = CGPoint(
-            x: min(max(location.x, rect.minX), rect.maxX),
-            y: min(max(location.y, rect.minY), rect.maxY)
+            x: min(max(location.x, shown.minX), shown.maxX),
+            y: min(max(location.y, shown.minY), shown.maxY)
         )
         place(PhotoLoupeGeometry.normalizedPoint(in: rect, at: clamped))
     }
@@ -236,11 +417,82 @@ struct PalettePhotoPicker: View {
         UIAccessibility.post(notification: .announcement, argument: entries[selected].color.name)
     }
 
-    private func done() {
-        onDone(
-            entries.filter(\.moved).map(\.color),
-            Dictionary(uniqueKeysWithValues: entries.map { ($0.color.id, $0.point) })
+    /// A new color from the part of the photo on screen: the spot least like
+    /// the colors already in the strip, so each + brings something new.
+    /// Selected, so the next touch moves it.
+    private func addColor() {
+        guard canAdd else { return }
+        let rect = zoom.rect(for: stage.base)
+        let shown = rect.intersection(stage.clear)
+        let visible = shown.isNull || shown.isEmpty ? rect : shown
+        let from = PhotoLoupeGeometry.normalizedPoint(in: rect, at: CGPoint(x: visible.minX, y: visible.minY))
+        let to = PhotoLoupeGeometry.normalizedPoint(in: rect, at: CGPoint(x: visible.maxX, y: visible.maxY))
+        let region = CGRect(x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y)
+        let point = Self.freshestPoint(in: region, avoiding: entries.map(\.color.hex)) { point in
+            sampler?.color(at: point, radius: 2)
+                ?? ImageColorExtractor.sampleColor(from: image, at: point, radius: 2)
+        }
+        let rgb = sampler?.color(at: point, radius: 2)
+            ?? ImageColorExtractor.sampleColor(from: image, at: point, radius: 2)
+        let hex = ColorAdjustment.hexString(r: rgb.r, g: rgb.g, b: rgb.b)
+        let color = PaletteColor(
+            color: ColorAdjustment.color(r: rgb.r, g: rgb.g, b: rgb.b),
+            hex: hex,
+            name: ColorNamer.name(forHex: hex)
         )
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.15)) {
+            entries.append(Entry(color: color, point: point, isNew: true))
+            selected = entries.count - 1
+        }
+        UIAccessibility.post(notification: .announcement, argument: "Added \(color.name)")
+    }
+
+    /// The point of `region` (normalized photo coordinates) whose color is
+    /// furthest from all of `hexes`, on a coarse grid; its center when there
+    /// is nothing to avoid.
+    static func freshestPoint(
+        in region: CGRect,
+        avoiding hexes: [String],
+        steps: Int = 10,
+        color: (CGPoint) -> (r: Double, g: Double, b: Double)
+    ) -> CGPoint {
+        let center = CGPoint(x: region.midX, y: region.midY)
+        let avoid = hexes.compactMap { Color(hex: $0)?.rgbComponents }
+        guard !avoid.isEmpty, steps > 0 else { return center }
+        var best = (point: center, distance: -1.0)
+        for yi in 0..<steps {
+            for xi in 0..<steps {
+                let point = CGPoint(
+                    x: region.minX + region.width * (Double(xi) + 0.5) / Double(steps),
+                    y: region.minY + region.height * (Double(yi) + 0.5) / Double(steps)
+                )
+                let c = color(point)
+                let nearest = avoid.map { a in
+                    let dr = a.r - c.r, dg = a.g - c.g, db = a.b - c.b
+                    return dr * dr + dg * dg + db * db
+                }.min() ?? 0
+                if nearest > best.distance { best = (point, nearest) }
+            }
+        }
+        return best.point
+    }
+
+    private func remove(at index: Int) {
+        guard entries.indices.contains(index) else { return }
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0)) {
+            let entry = entries.remove(at: index)
+            if !entry.isNew { removed.insert(entry.id) }
+            if selected >= index { selected = max(0, selected - 1) }
+        }
+    }
+
+    private func done() {
+        onDone(PalettePhotoPickResult(
+            changed: entries.filter { $0.moved && !$0.isNew }.map(\.color),
+            added: entries.filter(\.isNew).map(\.color),
+            removed: removed,
+            points: Dictionary(entries.map { ($0.id, $0.point) }) { first, _ in first }
+        ))
         dismiss()
     }
 }
@@ -261,6 +513,6 @@ struct PalettePhotoPicker: View {
         sampler: ImageColorExtractor.PixelSampler(image: image),
         colors: colors,
         points: [:],
-        onDone: { _, _ in }
+        onDone: { _ in }
     )
 }

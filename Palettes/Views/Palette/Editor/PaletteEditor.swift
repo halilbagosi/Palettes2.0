@@ -63,9 +63,11 @@ struct PaletteEditor: View {
     }
 
     let mode: Mode
-    /// Called with the draft and the name to save it under (the typed name,
-    /// else the suggestion). The presenter validates, saves and dismisses.
-    var onConfirm: (PaletteDraft, _ resolvedName: String) -> Void
+    /// Called with the draft, the name to save it under (the typed name,
+    /// else the suggestion) and a photo chosen in Scan to save with it (nil
+    /// when there is none, or it is the palette's saved one). The presenter
+    /// validates, saves and dismisses.
+    var onConfirm: (PaletteDraft, _ resolvedName: String, _ photo: UIImage?) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -103,11 +105,19 @@ struct PaletteEditor: View {
     @Environment(\.consumeScanRequest) private var consumeScanRequest
     /// Set when the Scan source should open the camera by itself.
     @State private var scanOnAppear = false
+    /// Scan's photo, its colors' spots and a load in flight. Here rather
+    /// than in the add panel, so a saved photo can be reopened and a new one
+    /// saved. A reference type in @State: the editor doesn't redraw on every
+    /// change to it.
+    @State private var scan = PaletteScanSession()
+    /// The source this editing session shows instead of the remembered one
+    /// (Scan, for a palette made from a photo), until the user picks another.
+    @State private var sourceOverride: PaletteAddSource?
 
     private static let blockSpacing: CGFloat = 12
     private static let panelID = "addPanel"
 
-    init(mode: Mode, draft: PaletteDraft, onConfirm: @escaping (PaletteDraft, String) -> Void) {
+    init(mode: Mode, draft: PaletteDraft, onConfirm: @escaping (PaletteDraft, String, UIImage?) -> Void) {
         self.mode = mode
         self.onConfirm = onConfirm
         _draft = State(initialValue: draft)
@@ -128,8 +138,11 @@ struct PaletteEditor: View {
 
     private var source: Binding<PaletteAddSource> {
         Binding(
-            get: { PaletteAddSource(rawValue: sourceRaw) ?? .pick },
-            set: { sourceRaw = $0.rawValue }
+            get: { sourceOverride ?? PaletteAddSource(rawValue: sourceRaw) ?? .pick },
+            set: {
+                sourceOverride = nil
+                sourceRaw = $0.rawValue
+            }
         )
     }
 
@@ -219,6 +232,16 @@ struct PaletteEditor: View {
                 sourceRaw = PaletteAddSource.scan.rawValue
                 scanOnAppear = true
             }
+            openSavedPhoto()
+            #if DEBUG
+            // -scanDemoPhoto <file>: New Palette starts on Scan with that
+            // photo loaded, for recording What's New without the photo picker.
+            if isCreating, let path = UserDefaults.standard.string(forKey: "scanDemoPhoto"),
+               let photo = UIImage(contentsOfFile: path) {
+                sourceOverride = .scan
+                scan.load(photo: photo)
+            }
+            #endif
         }
         // A pending Undo mustn't outlive the draft it would act on.
         .onDisappear { ToastManager.shared.dismissUndo() }
@@ -271,6 +294,7 @@ struct PaletteEditor: View {
     private var addPanel: some View {
         PaletteAddPanel(
             draft: draft,
+            scan: scan,
             selection: $selection,
             source: source.wrappedValue,
             fieldFocused: $panelFieldFocused,
@@ -454,9 +478,35 @@ struct PaletteEditor: View {
         }
     }
 
+    /// Editing a palette made from a photo: the photo comes back in Scan,
+    /// which the editor opens on, with every color pickable on it again.
+    private func openSavedPhoto() {
+        guard case .edit(let id) = mode, scan.image == nil,
+              let photo = appData.sourceImage(forPalette: id) else { return }
+        scan.openSaved(image: photo, colors: draft.colors)
+        sourceOverride = .scan
+    }
+
+    /// What Scan's picker changed: removed colors come out (with Undo),
+    /// moved ones take their new values and new ones are appended.
+    private func applyPicked(_ result: PalettePhotoPickResult) {
+        applyMoved(result.changed)
+        if !result.added.isEmpty {
+            scan.adopt(Dictionary(result.added.compactMap { color in
+                result.points[color.id].map { (color.id, $0) }
+            }) { first, _ in first })
+            add(result.added)
+        }
+        // Last, so its Undo isn't replaced by a notice about the others.
+        if !result.removed.isEmpty {
+            removeColors(result.removed, message: result.removed.count == 1 ? "Color removed" : "Colors removed")
+        }
+    }
+
     /// Colors moved in Scan's picker take their new values, unless that would
     /// give the palette the same hex twice; those keep what they had.
-    private func applyPicked(_ picked: [PaletteColor]) {
+    private func applyMoved(_ picked: [PaletteColor]) {
+        guard !picked.isEmpty else { return }
         var finalHex = Dictionary(uniqueKeysWithValues: draft.colors.map { ($0.id, $0.hex.uppercased()) })
         for color in picked where finalHex[color.id] != nil { finalHex[color.id] = color.hex.uppercased() }
         var skipped = 0
@@ -531,7 +581,7 @@ struct PaletteEditor: View {
     private func confirm() {
         guard draft.canSave else { return }
         ToastManager.shared.dismissUndo()
-        onConfirm(draft, draft.resolvedName(suggestion: suggestedName))
+        onConfirm(draft, draft.resolvedName(suggestion: suggestedName), scan.photoToSave(keeping: draft.colors))
     }
 }
 
@@ -594,7 +644,7 @@ private struct EditColorPage: View {
 }
 
 #Preview {
-    PaletteEditor(mode: .create, draft: PaletteDraft(), onConfirm: { _, _ in })
+    PaletteEditor(mode: .create, draft: PaletteDraft(), onConfirm: { _, _, _ in })
         .environmentObject(AppData(inMemory: true))
 }
 

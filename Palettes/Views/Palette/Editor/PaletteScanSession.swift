@@ -7,6 +7,8 @@
 //  picked on the photo. A new photo's colors go straight into the palette
 //  (replacing the previous photo's); the full-screen picker then moves them.
 //  Leaving Scan and coming back keeps all of it; nothing is extracted twice.
+//  Editing a palette made from a photo reopens that photo (`openSaved`), with
+//  every color of the palette pickable on it.
 //
 
 import Combine
@@ -27,6 +29,9 @@ final class PaletteScanSession: ObservableObject {
     }
 
     @Published private(set) var image: UIImage?
+    /// The photo is the one saved with the palette being edited, untouched:
+    /// there is nothing new to save, and it can't be removed (only changed).
+    @Published private(set) var isSavedPhoto = false
     /// A photo is being decoded or its colors found.
     @Published private(set) var isLoading = false
     /// Set when a photo's colors are found; the panel hands it to the editor
@@ -68,6 +73,36 @@ final class PaletteScanSession: ObservableObject {
         delivery = nil
     }
 
+    /// A photo chosen in this editing session, to be saved with `palette`;
+    /// nil when there is none, it is the palette's saved one, or none of its
+    /// colors are left in the palette.
+    func photoToSave(keeping palette: [PaletteColor]) -> UIImage? {
+        guard !isSavedPhoto, let image,
+              palette.contains(where: { photoColorIDs.contains($0.id) }) else { return nil }
+        return image
+    }
+
+    /// Reopens the photo a palette was made from: every one of `colors` can
+    /// be picked again on it, starting where it best matches the photo.
+    /// Nothing goes into the palette. Does nothing once a photo is loaded.
+    func openSaved(image: UIImage, colors: [PaletteColor]) {
+        guard self.image == nil, !isLoading,
+              let sampler = ImageColorExtractor.PixelSampler(image: image) else { return }
+        let located = PhotoPinLocator.locate(hexes: colors.map(\.hex), in: sampler)
+        self.image = image
+        self.sampler = sampler
+        isSavedPhoto = true
+        photoColorIDs = Set(colors.map(\.id))
+        points = Dictionary(zip(colors.map(\.id), located)) { first, _ in first }
+    }
+
+    /// Colors added in the picker join the photo's colors, at the spots they
+    /// were picked.
+    func adopt(_ added: [UUID: CGPoint]) {
+        points.merge(added) { _, new in new }
+        photoColorIDs.formUnion(added.keys)
+    }
+
     /// The palette's colors that came from this photo (in palette order; not
     /// those added by Pick, Library or Harmony), with where each sits on it:
     /// where it was found or last picked.
@@ -87,7 +122,7 @@ final class PaletteScanSession: ObservableObject {
 
     /// Drops the photo; the caller takes `colorIDs` out of the palette.
     func removePhoto() -> Removed? {
-        guard let image else { return nil }
+        guard let image, !isSavedPhoto else { return nil }
         loadTask?.cancel()
         let removed = Removed(image: image, sampler: sampler, points: points, colorIDs: photoColorIDs)
         self.image = nil
@@ -125,6 +160,7 @@ final class PaletteScanSession: ObservableObject {
             }
             // Let the spinner draw over the new photo before the work starts.
             image = produced
+            isSavedPhoto = false
             sampler = nil
             try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled else { return }
@@ -161,6 +197,7 @@ final class PaletteScanSession: ObservableObject {
     private func fail(_ message: String) {
         ToastManager.shared.show(message, icon: "exclamationmark.triangle.fill")
         image = nil
+        isSavedPhoto = false
         sampler = nil
         points = [:]
         photoColorIDs = []
