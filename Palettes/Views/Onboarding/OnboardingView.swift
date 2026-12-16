@@ -30,6 +30,8 @@ struct OnboardingView: View {
     @State private var landed = false
     /// The frozen photo is open full screen to pick a color.
     @State private var showsPhotoPicker = false
+    /// The photo picker's selection and zoom, fresh each time it opens.
+    @State private var photoPickerState = PhotoColorPickerState()
 
     private var skipVisible: Bool { landed || model.step == .pull }
 
@@ -239,7 +241,8 @@ struct OnboardingView: View {
                             } else {
                                 withAnimation(.easeInOut(duration: 0.4)) { interim.applyPicked(rgb: rgb) }
                             }
-                        }
+                        },
+                        state: photoPickerState
                     )
                     .transition(BlurFade(radius: 10, rise: 0).combined(with: ScaleTransition(0.94)))
                     .zIndex(10)
@@ -365,6 +368,7 @@ struct OnboardingView: View {
 
     /// Opens the frozen photo full screen with the color picker.
     private func chooseColor() {
+        photoPickerState = PhotoColorPickerState()
         withAnimation(.easeInOut(duration: 0.35)) { showsPhotoPicker = true }
     }
 

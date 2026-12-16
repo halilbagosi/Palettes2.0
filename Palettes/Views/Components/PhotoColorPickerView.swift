@@ -8,6 +8,24 @@ import SwiftUI
 /// photo for finer picking; zoomed, it spreads to the screen's edges, under
 /// the bar and the panel. A liquid-glass panel floats over the photo showing
 /// the live color.
+/// The picker's selection and zoom. Held by whoever shows the picker, so it
+/// survives the picker being rebuilt (a full-screen cover rebuilds its
+/// content when the presenting view redraws on an appearance change).
+@Observable
+final class PhotoColorPickerState {
+    /// Not main-actor isolated: the synthesized isolated deinit crashes on
+    /// iOS 17/18 (see CLAUDE.md).
+    nonisolated deinit {}
+
+    var sampledPoint: CGPoint?
+    var currentRGB: (r: Double, g: Double, b: Double) = (128, 128, 128)
+    var currentName = ""
+    var hasSample = false
+    var zoom = PhotoZoom()
+    /// `initialRGB` has been applied; a rebuilt picker doesn't apply it again.
+    var isSeeded = false
+}
+
 struct PhotoColorPickerView: View {
     let image: UIImage
     /// Seeds the preview before the user drags (e.g. the auto-extracted
@@ -25,15 +43,34 @@ struct PhotoColorPickerView: View {
     /// Also called on Use, with where the color was sampled (normalized image
     /// coordinates), or nil when the seed color was used untouched.
     var onUseSample: ((_ rgb: (r: Double, g: Double, b: Double), _ point: CGPoint?) -> Void)? = nil
+    /// The selection and zoom, from the presenter so they outlive a rebuild.
+    /// Without one the picker keeps its own.
+    var state: PhotoColorPickerState? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
-    @State private var sampledPoint: CGPoint?
-
-    @State private var currentRGB: (r: Double, g: Double, b: Double) = (128, 128, 128)
-    @State private var currentName = ""
-    @State private var hasSample = false
-    @State private var zoom = PhotoZoom()
+    @State private var ownState = PhotoColorPickerState()
+    private var model: PhotoColorPickerState { state ?? ownState }
+    private var sampledPoint: CGPoint? {
+        get { model.sampledPoint }
+        nonmutating set { model.sampledPoint = newValue }
+    }
+    private var currentRGB: (r: Double, g: Double, b: Double) {
+        get { model.currentRGB }
+        nonmutating set { model.currentRGB = newValue }
+    }
+    private var currentName: String {
+        get { model.currentName }
+        nonmutating set { model.currentName = newValue }
+    }
+    private var hasSample: Bool {
+        get { model.hasSample }
+        nonmutating set { model.hasSample = newValue }
+    }
+    private var zoom: PhotoZoom {
+        get { model.zoom }
+        nonmutating set { model.zoom = newValue }
+    }
     /// The selection before the touch in progress, restored if that touch
     /// turns out to be the first finger of a pinch.
     @State private var beforeTouch: Selection?
@@ -161,8 +198,11 @@ struct PhotoColorPickerView: View {
                     // The first layout can be empty; place the marker once the photo has a size.
                     .onAppear { placeInitialMarker(in: base) }
                     .onChange(of: base.size) { _, _ in placeInitialMarker(in: base) }
-                    // A new screen size (rotation, a resized window) starts unzoomed.
-                    .onChange(of: geo.size) { _, _ in zoom = PhotoZoom() }
+                    // A new screen size (rotation, a resized window) starts unzoomed;
+                    // a rebuilt picker's first layout from zero is not a new size.
+                    .onChange(of: geo.size) { old, new in
+                        if old != .zero, new != .zero { zoom = PhotoZoom() }
+                    }
                 }
                 .ignoresSafeArea()
             }
@@ -190,7 +230,8 @@ struct PhotoColorPickerView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .onAppear {
                 sampler = ImageColorExtractor.PixelSampler(image: image)
-                if let seed = initialRGB {
+                if let seed = initialRGB, !model.isSeeded {
+                    model.isSeeded = true
                     currentRGB = seed
                     hasSample = true
                     currentName = ColorNamer.name(forHex: String(currentHex.dropFirst()))
