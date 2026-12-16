@@ -81,6 +81,9 @@ struct ColorComposer: View {
 
     private struct PhotoPickerRequest: Identifiable {
         let id = UUID()
+        /// The picker's selection and zoom, kept here so they survive the
+        /// cover rebuilding its content.
+        let state = PhotoColorPickerState()
     }
 
     private static let cameraAvailable = UIImagePickerController.isSourceTypeAvailable(.camera)
@@ -204,7 +207,7 @@ struct ColorComposer: View {
                 }
             }
         ))
-        .fullScreenCover(item: $photoPicker) { _ in
+        .fullScreenCover(item: $photoPicker) { request in
             if let image = scanSession.image {
                 PhotoColorPickerView(
                     image: image,
@@ -214,7 +217,8 @@ struct ColorComposer: View {
                     onUseSample: { rgb, point in
                         if let point { scanSession.sample(at: point) }
                         apply(ColorAdjustment.color(r: rgb.r, g: rgb.g, b: rgb.b), from: .outside)
-                    }
+                    },
+                    state: request.state
                 )
             }
         }

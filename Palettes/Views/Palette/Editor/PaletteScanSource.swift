@@ -7,7 +7,8 @@
 //  photo and the colors it added) and Pick Colors (see PhotoPreview), which opens the
 //  full-screen picker (PalettePhotoPicker). A new photo's colors go into the
 //  palette by themselves (see PaletteScanSession); this view only shows the
-//  photo, moves the colors on it and takes it away.
+//  photo, moves, adds and removes the colors on it and takes it away. A
+//  palette's saved photo (when editing) has no Remove: Pick fills the row.
 //
 
 import SwiftUI
@@ -20,8 +21,8 @@ struct PaletteScanSource: View {
     let draft: PaletteDraft
     /// Scan Palette asked for the camera; cleared once acted on.
     var startScan: Binding<Bool> = .constant(false)
-    /// The colors moved in the picker, with their new values.
-    var onPicked: ([PaletteColor]) -> Void
+    /// What the picker changed: colors moved, added and removed.
+    var onPicked: (PalettePhotoPickResult) -> Void
     /// The photo was removed; its colors come out of the palette (with Undo).
     var onRemovePhoto: (PaletteScanSession.Removed) -> Void
 
@@ -29,8 +30,10 @@ struct PaletteScanSource: View {
     private struct PickerInput: Identifiable {
         let id = UUID()
         let image: UIImage
-        let colors: [PaletteColor]
-        let points: [UUID: CGPoint]
+        /// The picker's colors, selection and zoom, kept here so they
+        /// survive the cover rebuilding its content.
+        let state: PalettePhotoPickerState
+        let capacity: Int
     }
 
     @State private var photosPickerItem: PhotosPickerItem?
@@ -47,9 +50,10 @@ struct PaletteScanSource: View {
 
     private static let cameraAvailable = UIImagePickerController.isSourceTypeAvailable(.camera)
 
-    /// The picker shows only the photo's own colors, so it needs at least one.
+    /// The picker shows only the photo's own colors; with none left it
+    /// opens empty, ready for +.
     private var canPick: Bool {
-        !session.isLoading && session.sampler != nil && !session.photoColors(in: draft.colors).colors.isEmpty
+        !session.isLoading && session.sampler != nil
     }
 
     var body: some View {
@@ -88,11 +92,11 @@ struct PaletteScanSource: View {
             PalettePhotoPicker(
                 image: input.image,
                 sampler: session.sampler,
-                colors: input.colors,
-                points: input.points
-            ) { picked, points in
-                session.record(points)
-                if !picked.isEmpty { onPicked(picked) }
+                state: input.state,
+                capacity: input.capacity
+            ) { result in
+                session.record(result.points)
+                onPicked(result)
             }
         }
         .confirmationDialog("Change Photo", isPresented: $showChangeDialog) {
@@ -122,6 +126,7 @@ struct PaletteScanSource: View {
             image: image,
             isLoading: session.isLoading,
             canPick: canPick,
+            canRemove: !session.isSavedPhoto,
             onPick: openPicker,
             onRemove: {
                 if let removed = session.removePhoto() { onRemovePhoto(removed) }
@@ -133,7 +138,12 @@ struct PaletteScanSource: View {
     private func openPicker() {
         guard canPick, let image = session.image else { return }
         let photo = session.photoColors(in: draft.colors)
-        pickerInput = PickerInput(image: image, colors: photo.colors, points: photo.points)
+        let others = draft.colors.count - photo.colors.count
+        pickerInput = PickerInput(
+            image: image,
+            state: PalettePhotoPickerState(colors: photo.colors, points: photo.points),
+            capacity: max(photo.colors.count, PaletteDraft.maximumColors - others)
+        )
     }
 
     // MARK: - Empty

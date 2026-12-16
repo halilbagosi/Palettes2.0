@@ -68,8 +68,10 @@ nonisolated struct PhotoZoom: Equatable {
     /// Applies one step of a pinch: the fingers' midpoint moved from `previous`
     /// to `current` while they spread by `factor`. The spot of the photo under
     /// the midpoint stays under it, then the photo is kept from leaving
-    /// `window` (it covers the window on any axis it's larger than, and stays
-    /// centered on any axis it isn't).
+    /// `window` (it covers the window on any axis it's larger than). On an
+    /// axis it's still smaller than the window, it glides from where it rests
+    /// toward the window's center as it grows, so a photo resting off-center
+    /// (above a panel, say) doesn't jump when a pinch begins.
     mutating func pinch(by factor: CGFloat, from previous: CGPoint, to current: CGPoint,
                         base: CGRect, window: CGRect) {
         guard factor.isFinite, factor > 0, base.width > 0, base.height > 0 else { return }
@@ -79,11 +81,28 @@ nonisolated struct PhotoZoom: Equatable {
         let moved = CGPoint(x: current.x + (center.x - previous.x) * applied,
                             y: current.y + (center.y - previous.y) * applied)
         scale = newScale
-        let slackX = max(0, (base.width * newScale - window.width) / 2)
-        let slackY = max(0, (base.height * newScale - window.height) / 2)
-        let x = min(max(moved.x, window.midX - slackX), window.midX + slackX)
-        let y = min(max(moved.y, window.midY - slackY), window.midY + slackY)
+        let x = Self.center(moved.x, length: base.width, rest: base.midX,
+                            window: window.minX...window.maxX, scale: newScale)
+        let y = Self.center(moved.y, length: base.height, rest: base.midY,
+                            window: window.minY...window.maxY, scale: newScale)
         // At rest the photo sits at `base`, wherever that is in the window.
         offset = newScale == 1 ? .zero : CGSize(width: x - base.midX, height: y - base.midY)
+    }
+
+    /// Where the photo's center may sit on one axis: anywhere that keeps the
+    /// window covered once the photo is longer than it, else partway from
+    /// `rest` to the window's middle, by how far the photo has grown toward
+    /// the window's length.
+    private static func center(_ proposed: CGFloat, length: CGFloat, rest: CGFloat,
+                               window: ClosedRange<CGFloat>, scale: CGFloat) -> CGFloat {
+        let windowLength = window.upperBound - window.lowerBound
+        let middle = (window.lowerBound + window.upperBound) / 2
+        let zoomed = length * scale
+        if zoomed >= windowLength {
+            let slack = (zoomed - windowLength) / 2
+            return min(max(proposed, middle - slack), middle + slack)
+        }
+        let progress = windowLength > length ? (zoomed - length) / (windowLength - length) : 1
+        return rest + (middle - rest) * min(max(progress, 0), 1)
     }
 }

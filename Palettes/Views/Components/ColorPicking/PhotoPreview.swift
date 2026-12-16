@@ -15,6 +15,9 @@ struct PhotoPreview: View {
     /// A fixed height for the photo; nil fills what the parent offers.
     var height: CGFloat? = nil
     var canPick = true
+    /// False hides Remove, and Pick takes the whole row (a palette's saved
+    /// photo can be picked from again, not removed).
+    var canRemove = true
     var onPick: () -> Void
     var onRemove: () -> Void
     /// When set, a "Change Photo" capsule sits in the photo's corner.
@@ -64,9 +67,11 @@ struct PhotoPreview: View {
                 .accessibilityLabel("Photo")
 
             HStack(spacing: 12) {
-                PhotoSourceButton(title: "Remove", symbol: "trash", role: .destructive, action: onRemove)
-                    .disabled(isLoading)
-                    .accessibilityHint("Removes the photo")
+                if canRemove {
+                    PhotoSourceButton(title: "Remove", symbol: "trash", role: .destructive, action: onRemove)
+                        .disabled(isLoading)
+                        .accessibilityHint("Removes the photo")
+                }
                 PhotoSourceButton(title: "Pick", symbol: "eyedropper", action: onPick)
                     .disabled(!canPick)
             }

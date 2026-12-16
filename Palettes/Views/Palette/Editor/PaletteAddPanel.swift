@@ -35,6 +35,9 @@ enum PaletteAddSource: String, CaseIterable, Identifiable {
 
 struct PaletteAddPanel: View {
     let draft: PaletteDraft
+    /// Scan's state, owned by the editor so it can reopen a saved photo and
+    /// save a new one.
+    let scan: PaletteScanSession
     @Binding var selection: UUID?
     let source: PaletteAddSource
     /// True while a text field in the panel (Pick's name, Library's search)
@@ -43,8 +46,8 @@ struct PaletteAddPanel: View {
     var onAdd: ([PaletteColor]) -> Void
     /// A new photo's colors, to go in place of the previous photo's (`replacing`).
     var onScan: (_ colors: [PaletteColor], _ replacing: Set<UUID>) -> Void
-    /// Colors moved in Scan's picker, with their new values.
-    var onPicked: ([PaletteColor]) -> Void
+    /// What Scan's picker changed: colors moved, added and removed.
+    var onPicked: (PalettePhotoPickResult) -> Void
     /// Scan's photo was removed; its colors come out of the palette.
     var onRemovePhoto: (PaletteScanSession.Removed, _ undo: @escaping () -> Void) -> Void
 
@@ -61,9 +64,6 @@ struct PaletteAddPanel: View {
     // Kept here, not in the sources, so switching sources doesn't lose them.
     @State private var pickColor = Color(hex: ColorPickerModel.randomStarter()) ?? .blue
     @State private var pickName = ""
-    // Reference type in @State: the panel doesn't redraw on every change to it.
-    @State private var scan = PaletteScanSession()
-
     var body: some View {
         // One place for the outgoing and incoming source, so the swap crossfades.
         ZStack {

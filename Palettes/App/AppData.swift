@@ -67,6 +67,10 @@ class AppData: ObservableObject {
     /// True while the published arrays are being replaced from the store, so
     /// the debounced persistence sinks don't write back what was just read.
     private var isReloading = false
+    /// True only while `load()` assigns the arrays, so those assignments
+    /// aren't mistaken for edits. Edits made later in the reload window are
+    /// still marked dirty and written once it closes.
+    private var isApplyingLoad = false
     /// Bumped on every `reloadFromStore()`; lets `waitUntilLoaded` detect a reload.
     private var reloadGeneration = 0
 
@@ -86,6 +90,11 @@ class AppData: ObservableObject {
     /// snapshot was taken" when diffing on persist.
     private var lastPersistedColorIDs: Set<UUID> = []
     private var lastPersistedPaletteIDs: Set<UUID> = []
+
+    /// Source photos (JPEG) waiting to be written onto their palette's record:
+    /// a palette saved moments ago may not have a record yet (the write-back
+    /// is debounced), and a store switch carries photos across this way.
+    private var pendingSourceImages: [UUID: Data] = [:]
 
     /// Lowercased tag names the store held as of the most recent load/persist
     /// (tags have no published identity beyond their name, since uniqueness
@@ -225,7 +234,7 @@ class AppData: ObservableObject {
         $colors
             .dropFirst()
             .sink { [weak self] _ in
-                guard let self, !self.isReloading else { return }
+                guard let self, !self.isApplyingLoad else { return }
                 self.isDirtyColors = true
             }
             .store(in: &cancellables)
@@ -233,7 +242,7 @@ class AppData: ObservableObject {
         $palettes
             .dropFirst()
             .sink { [weak self] _ in
-                guard let self, !self.isReloading else { return }
+                guard let self, !self.isApplyingLoad else { return }
                 self.isDirtyPalettes = true
             }
             .store(in: &cancellables)
@@ -241,7 +250,7 @@ class AppData: ObservableObject {
         $customTags
             .dropFirst()
             .sink { [weak self] _ in
-                guard let self, !self.isReloading else { return }
+                guard let self, !self.isApplyingLoad else { return }
                 self.isDirtyTags = true
             }
             .store(in: &cancellables)
@@ -340,6 +349,8 @@ class AppData: ObservableObject {
     }
 
     private func load() {
+        isApplyingLoad = true
+        defer { isApplyingLoad = false }
         guard let context = container?.mainContext else {
             colors = []
             palettes = []
@@ -477,6 +488,14 @@ class AppData: ObservableObject {
         for item in existing {
             if byID[item.id] != nil { duplicates.append(item) } else { byID[item.id] = item }
         }
+        // A duplicate about to go hands its photo to the record that stays,
+        // if that one has none (a photo may have been written to either).
+        for duplicate in duplicates {
+            if let kept = byID[duplicate.id], kept.sourceImageData == nil,
+               let photo = duplicate.sourceImageData {
+                kept.sourceImageData = photo
+            }
+        }
 
         for (index, palette) in list.enumerated() {
             if let stored = byID.removeValue(forKey: palette.id) {
@@ -490,8 +509,9 @@ class AppData: ObservableObject {
                 let mode = palette.generationMode ?? "", vibe = palette.generationVibe ?? ""
                 if stored.generationMode != mode { stored.generationMode = mode }
                 if stored.generationVibe != vibe { stored.generationVibe = vibe }
+                if let photo = pendingSourceImages[palette.id] { stored.sourceImageData = photo }
             } else {
-                context.insert(StoredPalette(
+                let stored = StoredPalette(
                     id: palette.id,
                     name: palette.name,
                     hexCodes: palette.hexCodes,
@@ -502,10 +522,13 @@ class AppData: ObservableObject {
                     sortIndex: index,
                     generationMode: palette.generationMode ?? "",
                     generationVibe: palette.generationVibe ?? ""
-                ))
+                )
+                stored.sourceImageData = pendingSourceImages[palette.id]
+                context.insert(stored)
             }
         }
         for duplicate in duplicates { context.delete(duplicate) }
+        let writtenPhotos = Set(pendingSourceImages.keys).intersection(list.map(\.id))
 
         var sawFreshRemote = false
         var keptFreshRemoteIDs: Set<UUID> = []
@@ -524,6 +547,9 @@ class AppData: ObservableObject {
         }
         do {
             try context.save()
+            // Written, or the palette is gone: nothing left to write.
+            let listed = Set(list.map(\.id))
+            pendingSourceImages = pendingSourceImages.filter { listed.contains($0.key) && !writtenPhotos.contains($0.key) }
             isDirtyPalettes = false
             lastPersistedPaletteIDs = Set(list.map(\.id)).union(keptFreshRemoteIDs)
             if sawFreshRemote {
@@ -615,6 +641,70 @@ class AppData: ObservableObject {
         return palette
     }
 
+    // MARK: - Source photos
+
+    /// The photo a palette was made from, if it was saved with one. Read
+    /// from the store on demand; palettes don't carry their photo in memory.
+    func sourceImage(forPalette id: UUID) -> UIImage? {
+        let data = pendingSourceImages[id] ?? storedPalette(id: id)?.sourceImageData
+        return data.flatMap { UIImage(data: $0) }
+    }
+
+    /// Saves `image` as the photo a palette was made from, replacing any it
+    /// had. Written with the palette's next write-back (or now, when its
+    /// record exists), downsized to a 2048 px JPEG.
+    func setSourceImage(_ image: UIImage, forPalette id: UUID) {
+        guard let data = Self.sourceImageJPEG(image) else { return }
+        pendingSourceImages[id] = data
+        guard let stored = storedPalette(id: id), let context = container?.mainContext else { return }
+        stored.sourceImageData = data
+        do {
+            try context.save()
+            pendingSourceImages[id] = nil
+        } catch {
+            // Stays pending; the next palette write-back retries it.
+        }
+    }
+
+    static func sourceImageJPEG(_ image: UIImage) -> Data? {
+        image.downsampled(longSide: 2048).jpegData(compressionQuality: 0.85)
+    }
+
+    private func storedPalette(id: UUID) -> StoredPalette? {
+        guard let context = container?.mainContext else { return nil }
+        var descriptor = FetchDescriptor<StoredPalette>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try? context.fetch(descriptor).first
+    }
+
+    /// Copies each listed palette's photo from `source` onto its record in the
+    /// current store, one record at a time and saved in small batches, so a
+    /// library full of photos is never all in memory at once. Palettes in
+    /// `skipping` already have a newer photo written. Returns false if a save
+    /// fails.
+    private func carrySourceImages(of ids: [UUID], skipping: Set<UUID>, from source: ModelContainer) -> Bool {
+        guard let context = container?.mainContext else { return false }
+        let from = ModelContext(source)
+        var unsaved = 0
+        for id in ids where !skipping.contains(id) {
+            let copied: Bool = autoreleasepool {
+                var old = FetchDescriptor<StoredPalette>(predicate: #Predicate { $0.id == id })
+                old.fetchLimit = 1
+                guard let photo = (try? from.fetch(old))?.first?.sourceImageData,
+                      let target = storedPalette(id: id) else { return false }
+                target.sourceImageData = photo
+                return true
+            }
+            guard copied else { continue }
+            unsaved += 1
+            if unsaved >= 8 {
+                guard (try? context.save()) != nil else { return false }
+                unsaved = 0
+            }
+        }
+        return unsaved == 0 || (try? context.save()) != nil
+    }
+
     /// Adds a palette's colors to the Colors library, skipping any hex already
     /// there (case-insensitive). Shared by Generate and onboarding so the two
     /// save paths can't drift. Does not persist synchronously: the normal
@@ -698,6 +788,7 @@ class AppData: ObservableObject {
         lastPersistedColorIDs = []
         lastPersistedPaletteIDs = []
         lastPersistedTagNames = []
+        pendingSourceImages = [:]
         colors = []
         palettes = []
         customTags = []
@@ -746,7 +837,6 @@ class AppData: ObservableObject {
 
         let carried = (colors: colors, palettes: palettes, tags: customTags)
         let previous = (container: container, mode: storeMode)
-
         reloadResetTask?.cancel()
         isReloading = true
         container = newContainer
@@ -771,10 +861,18 @@ class AppData: ObservableObject {
         isDirtyColors = true
         isDirtyPalettes = true
         isDirtyTags = true
+        // Photos not yet written go straight to the new store with their palettes.
+        let freshPhotos = Set(pendingSourceImages.keys)
         persistColors(colors)
         persistPalettes(palettes)
         persistTags(customTags)
-        guard !isDirtyColors, !isDirtyPalettes, !isDirtyTags else {
+        // Photos live only on the records: copy them across with the palettes.
+        // Replacing with iCloud's library carries nothing from this device.
+        let carriesPhotos = !(enabled && choice == .replaceWithICloud)
+        let photosCarried = previous.container.map { old in
+            !carriesPhotos || carrySourceImages(of: carried.palettes.map(\.id), skipping: freshPhotos, from: old)
+        } ?? true
+        guard !isDirtyColors, !isDirtyPalettes, !isDirtyTags, photosCarried else {
             // A write failed: go back to the store we came from.
             container = previous.container
             storeMode = previous.mode
