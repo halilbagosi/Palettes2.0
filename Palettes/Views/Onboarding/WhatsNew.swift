@@ -17,7 +17,7 @@ enum WhatsNew {
 
     /// The release the pages describe. Bump it together with the pages, and
     /// everyone who has seen an older card sees the new one once.
-    static let release = "1.4"
+    static let release = "1.3.2"
 
     /// True until this release's card has been seen. A newer release seen
     /// (after a downgrade) counts as seen: its pages covered this one.
