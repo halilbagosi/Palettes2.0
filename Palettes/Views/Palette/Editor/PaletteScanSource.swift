@@ -30,8 +30,9 @@ struct PaletteScanSource: View {
     private struct PickerInput: Identifiable {
         let id = UUID()
         let image: UIImage
-        let colors: [PaletteColor]
-        let points: [UUID: CGPoint]
+        /// The picker's colors, selection and zoom, kept here so they
+        /// survive the cover rebuilding its content.
+        let state: PalettePhotoPickerState
         let capacity: Int
     }
 
@@ -91,8 +92,7 @@ struct PaletteScanSource: View {
             PalettePhotoPicker(
                 image: input.image,
                 sampler: session.sampler,
-                colors: input.colors,
-                points: input.points,
+                state: input.state,
                 capacity: input.capacity
             ) { result in
                 session.record(result.points)
@@ -141,8 +141,7 @@ struct PaletteScanSource: View {
         let others = draft.colors.count - photo.colors.count
         pickerInput = PickerInput(
             image: image,
-            colors: photo.colors,
-            points: photo.points,
+            state: PalettePhotoPickerState(colors: photo.colors, points: photo.points),
             capacity: max(photo.colors.count, PaletteDraft.maximumColors - others)
         )
     }

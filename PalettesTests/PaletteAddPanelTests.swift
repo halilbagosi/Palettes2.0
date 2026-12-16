@@ -157,6 +157,31 @@ struct PaletteScanSessionTests {
         #expect(session.delivery?.replacing == Set(colors.map(\.id)))
     }
 
+    @Test func undoingAPhotoChangeBringsBackTheSavedPhoto() async throws {
+        let session = PaletteScanSession()
+        let colors = [PaletteColor(color: .red, hex: "#FF0000", name: "Red")]
+        let saved = stripes([.red, .blue])
+        session.openSaved(image: saved, colors: colors)
+        session.load(photo: stripes([.systemPurple, .systemYellow]))
+        await session.waitForLoad()
+        session.takeDelivery()
+        #expect(session.revertPhotoChange())
+        #expect(session.image === saved)
+        #expect(session.isSavedPhoto)
+        #expect(session.photoToSave(keeping: colors) == nil)
+        #expect(session.photoColors(in: colors).colors.map(\.id) == colors.map(\.id))
+        // Only once.
+        #expect(!session.revertPhotoChange())
+    }
+
+    @Test func aFirstPhotoHasNothingToRevertTo() async {
+        let session = PaletteScanSession()
+        session.load(photo: stripes([.systemRed, .systemBlue]))
+        await session.waitForLoad()
+        #expect(!session.revertPhotoChange())
+        #expect(session.image != nil)
+    }
+
     @Test func colorsAddedInThePickerJoinThePhoto() async {
         let session = PaletteScanSession()
         session.load(photo: stripes([.systemRed, .systemBlue]))

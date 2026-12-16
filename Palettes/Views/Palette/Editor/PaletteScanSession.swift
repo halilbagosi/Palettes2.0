@@ -48,6 +48,19 @@ final class PaletteScanSession: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private static let longSide: CGFloat = 2048
 
+    /// The photo (and its colors' spots) a new photo took the place of, so
+    /// Undo can bring it back; `changedTo` is the photo that replaced it.
+    private struct Snapshot {
+        let image: UIImage
+        let sampler: ImageColorExtractor.PixelSampler?
+        let points: [UUID: CGPoint]
+        let colorIDs: Set<UUID>
+        let isSavedPhoto: Bool
+    }
+    private var beforeChange: Snapshot?
+    private var pendingBeforeChange: Snapshot?
+    private weak var changedTo: UIImage?
+
     /// A library photo is decoded off the main actor, straight to a 2048 px
     /// thumbnail. The load is the session's, not the view's, so it finishes
     /// even if the user switches sources meanwhile.
@@ -125,6 +138,7 @@ final class PaletteScanSession: ObservableObject {
         guard let image, !isSavedPhoto else { return nil }
         loadTask?.cancel()
         let removed = Removed(image: image, sampler: sampler, points: points, colorIDs: photoColorIDs)
+        beforeChange = nil
         self.image = nil
         sampler = nil
         points = [:]
@@ -142,6 +156,22 @@ final class PaletteScanSession: ObservableObject {
         photoColorIDs = removed.colorIDs
     }
 
+    /// Undo of a photo change: the previous photo comes back with its colors'
+    /// spots, unless the photo has changed again or is being changed. The
+    /// caller puts the previous colors back in the palette.
+    @discardableResult
+    func revertPhotoChange() -> Bool {
+        guard let before = beforeChange, !isLoading, let image, image === changedTo else { return false }
+        self.image = before.image
+        sampler = before.sampler
+        points = before.points
+        photoColorIDs = before.colorIDs
+        isSavedPhoto = before.isSavedPhoto
+        beforeChange = nil
+        changedTo = nil
+        return true
+    }
+
     /// Remembers where the colors were picked, for the next time the picker opens.
     func record(_ picked: [UUID: CGPoint]) {
         points.merge(picked) { _, new in new }
@@ -149,6 +179,13 @@ final class PaletteScanSession: ObservableObject {
 
     private func start(_ produce: @escaping () async -> UIImage?) {
         loadTask?.cancel()
+        // What the new photo will replace, kept for Undo once its colors land.
+        // (A load already running keeps what it was going to replace.)
+        if !isLoading {
+            pendingBeforeChange = image.map {
+                Snapshot(image: $0, sampler: sampler, points: points, colorIDs: photoColorIDs, isSavedPhoto: isSavedPhoto)
+            }
+        }
         isLoading = true
         loadTask = Task {
             let produced = await produce()
@@ -186,6 +223,9 @@ final class PaletteScanSession: ObservableObject {
             }
             let located = PhotoPinLocator.locate(hexes: colors.map(\.hex), in: sampler)
             self.sampler = sampler
+            beforeChange = pendingBeforeChange
+            pendingBeforeChange = nil
+            changedTo = image
             delivery = Delivery(colors: colors, replacing: photoColorIDs)
             photoColorIDs = Set(colors.map(\.id))
             points = Dictionary(uniqueKeysWithValues: zip(colors.map(\.id), located))
@@ -196,6 +236,8 @@ final class PaletteScanSession: ObservableObject {
 
     private func fail(_ message: String) {
         ToastManager.shared.show(message, icon: "exclamationmark.triangle.fill")
+        beforeChange = nil
+        pendingBeforeChange = nil
         image = nil
         isSavedPhoto = false
         sampler = nil

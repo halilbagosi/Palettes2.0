@@ -299,7 +299,7 @@ struct PaletteEditor: View {
             source: source.wrappedValue,
             fieldFocused: $panelFieldFocused,
             onAdd: { add($0) },
-            onScan: { add($0, replacing: $1) },
+            onScan: addScanned,
             onPicked: applyPicked,
             onRemovePhoto: removePhoto,
             onRemoveHarmony: removeHarmony,
@@ -429,16 +429,18 @@ struct PaletteEditor: View {
     /// Colors from the add panel are appended (duplicates by hex skipped). An
     /// empty palette takes them as they are, which is the same thing. A new
     /// Scan photo's colors take the place of the previous photo's (`replacing`).
-    private func add(_ colors: [PaletteColor], replacing ids: Set<UUID> = []) {
+    @discardableResult
+    private func add(_ colors: [PaletteColor], replacing ids: Set<UUID> = []) -> [UUID] {
         let kept = draft.colors.count(where: { !ids.contains($0.id) })
         let keptHexes = Set(draft.colors.filter { !ids.contains($0.id) }.map { $0.hex.uppercased() })
         let novel = Set(colors.map { $0.hex.uppercased() }).subtracting(keptHexes).count
         var result = (index: 0, added: 0)
         var staggered: [UUID: Int] = [:]
+        var inserted: [UUID] = []
         if let selection, ids.contains(selection) { self.selection = nil }
         withAnimation(appendAnimation) {
             result = draft.replace(ids, with: colors)
-            let inserted = draft.colors[result.index ..< result.index + result.added].map(\.id)
+            inserted = draft.colors[result.index ..< result.index + result.added].map(\.id)
             // Set in the same update that inserts the views, so they start hidden.
             staggered = FirstFillStagger.plan(existingCount: kept, added: inserted)
             // Only a real plan replaces the current one, so a quick second
@@ -451,6 +453,27 @@ struct PaletteEditor: View {
             ToastManager.shared.show("Already in this palette", icon: "info.circle")
         }
         if !staggered.isEmpty { clearEntrance(staggered) }
+        return inserted
+    }
+
+    /// A Scan photo's colors. When they take the place of another photo's
+    /// (Change Photo), one Undo brings back the old photo and its colors,
+    /// where they were.
+    private func addScanned(_ colors: [PaletteColor], replacing ids: Set<UUID>) {
+        let taken = draft.colors.enumerated()
+            .filter { ids.contains($0.element.id) }
+            .map { (index: $0.offset, color: $0.element) }
+        let inserted = add(colors, replacing: ids)
+        guard !taken.isEmpty else { return }
+        ToastManager.shared.show(taken.count == 1 ? "Photo changed, 1 color replaced" : "Photo changed, \(taken.count) colors replaced",
+                                 icon: "photo") {
+            withAnimation(appendAnimation) {
+                for id in inserted { draft.remove(id: id) }
+                for entry in taken.sorted(by: { $0.index < $1.index }) { _ = draft.reinsert(entry.color, at: entry.index) }
+            }
+            if let selection, inserted.contains(selection) { self.selection = nil }
+            scan.revertPhotoChange()
+        }
     }
 
     /// Scan's Remove: the photo's colors come out too; Undo puts both back.

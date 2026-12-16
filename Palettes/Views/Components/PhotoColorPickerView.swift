@@ -148,6 +148,8 @@ struct PhotoColorPickerView: View {
                                 .position(PhotoPinGeometry.position(of: point, in: rect))
                         }
 
+                        ZoomedPhotoScrim(isVisible: zoom.coversBar, height: insets.top + 72)
+
                         VStack {
                             Spacer()
                             previewPanel
@@ -167,6 +169,9 @@ struct PhotoColorPickerView: View {
             .navigationTitle("Pick Color")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    PhotoPickerTitle(title: "Pick Color", overPhoto: zoom.coversBar)
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button { close() } label: {
                         Label("Cancel", systemImage: "xmark").foregroundStyle(adaptiveStage ? Color.primary : .white)

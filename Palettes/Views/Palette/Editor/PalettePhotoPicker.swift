@@ -29,6 +29,37 @@ struct PalettePhotoPickResult {
     var points: [UUID: CGPoint] = [:]
 }
 
+/// The picker's work in progress: its colors, which is selected and the
+/// zoom. Held by whoever presents the picker, so it survives the picker
+/// being rebuilt (a full-screen cover rebuilds its content when the
+/// presenting view redraws on an appearance change).
+@Observable
+final class PalettePhotoPickerState {
+    /// Not main-actor isolated: the synthesized isolated deinit crashes on
+    /// iOS 17/18 (see CLAUDE.md).
+    nonisolated deinit {}
+
+    struct Entry: Identifiable {
+        var color: PaletteColor
+        var point: CGPoint
+        var moved = false
+        /// Added here; not in the palette yet.
+        var isNew = false
+        var id: UUID { color.id }
+    }
+
+    var entries: [Entry]
+    var removed: Set<UUID> = []
+    var selected = 0
+    var zoom = PhotoZoom()
+
+    init(colors: [PaletteColor], points: [UUID: CGPoint]) {
+        entries = colors.map {
+            Entry(color: $0, point: points[$0.id] ?? CGPoint(x: 0.5, y: 0.5))
+        }
+    }
+}
+
 struct PalettePhotoPicker: View {
     let image: UIImage
     let sampler: ImageColorExtractor.PixelSampler?
@@ -37,14 +68,7 @@ struct PalettePhotoPicker: View {
     let capacity: Int
     var onDone: (PalettePhotoPickResult) -> Void
 
-    private struct Entry: Identifiable {
-        var color: PaletteColor
-        var point: CGPoint
-        var moved = false
-        /// Added here; not in the palette yet.
-        var isNew = false
-        var id: UUID { color.id }
-    }
+    private typealias Entry = PalettePhotoPickerState.Entry
 
     /// The selected entry before the touch in progress, put back if that
     /// touch turns out to be the first finger of a pinch.
@@ -57,13 +81,27 @@ struct PalettePhotoPicker: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var entries: [Entry]
-    @State private var removed: Set<UUID> = []
-    @State private var selected = 0
+    /// Colors, selection and zoom live here, not in view state (see the type).
+    @State private var state: PalettePhotoPickerState
+    private var entries: [Entry] {
+        get { state.entries }
+        nonmutating set { state.entries = newValue }
+    }
+    private var removed: Set<UUID> {
+        get { state.removed }
+        nonmutating set { state.removed = newValue }
+    }
+    private var selected: Int {
+        get { state.selected }
+        nonmutating set { state.selected = newValue }
+    }
+    private var zoom: PhotoZoom {
+        get { state.zoom }
+        nonmutating set { state.zoom = newValue }
+    }
     /// The band the strip is scrolled to.
     @State private var scrolledBand: UUID?
     @State private var dragVelocity: CGSize = .zero
-    @State private var zoom = PhotoZoom()
     @State private var beforeTouch: BeforeTouch?
     @State private var isTouching = false
     /// The photo's resting rect and the screen area clear of the bar and the
@@ -77,7 +115,26 @@ struct PalettePhotoPicker: View {
     @State private var safeInsets = EdgeInsets()
 
     /// Bands shown side by side before the strip scrolls.
-    private static let visibleBands = 7
+    private static let visibleBands = 6
+    /// How much of the next band peeks in once the strip scrolls, so it's
+    /// clear there are more.
+    private static let peek: CGFloat = 0.5
+    /// More bands sit past the strip's trailing edge (faded toward +).
+    @State private var stripHasMore = false
+
+    init(
+        image: UIImage,
+        sampler: ImageColorExtractor.PixelSampler?,
+        state: PalettePhotoPickerState,
+        capacity: Int = PaletteDraft.maximumColors,
+        onDone: @escaping (PalettePhotoPickResult) -> Void
+    ) {
+        self.image = image
+        self.sampler = sampler
+        self.capacity = capacity
+        self.onDone = onDone
+        _state = State(initialValue: state)
+    }
 
     init(
         image: UIImage,
@@ -87,13 +144,9 @@ struct PalettePhotoPicker: View {
         capacity: Int = PaletteDraft.maximumColors,
         onDone: @escaping (PalettePhotoPickResult) -> Void
     ) {
-        self.image = image
-        self.sampler = sampler
-        self.capacity = capacity
-        self.onDone = onDone
-        _entries = State(initialValue: colors.map {
-            Entry(color: $0, point: points[$0.id] ?? CGPoint(x: 0.5, y: 0.5))
-        })
+        self.init(image: image, sampler: sampler,
+                  state: PalettePhotoPickerState(colors: colors, points: points),
+                  capacity: capacity, onDone: onDone)
     }
 
     private var current: Entry? {
@@ -130,6 +183,8 @@ struct PalettePhotoPicker: View {
                     ZStack(alignment: .bottom) {
                         photoStage(clear: clear, window: window)
 
+                        ZoomedPhotoScrim(isVisible: zoom.coversBar, height: insets.top + 72)
+
                         stripPanel
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
                             .padding(.leading, insets.leading + 16)
@@ -143,6 +198,9 @@ struct PalettePhotoPicker: View {
             .navigationTitle("Pick Colors")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    PhotoPickerTitle(title: "Pick Colors", overPhoto: zoom.coversBar)
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: {
                         Label("Cancel", systemImage: "xmark").foregroundStyle(Color.primary)
@@ -230,8 +288,11 @@ struct PalettePhotoPicker: View {
         .frame(width: window.width, height: window.height)
         .onAppear { stage = (base, clear) }
         .onChange(of: base) { _, newBase in stage = (newBase, clear) }
-        // A new screen size (rotation, a resized window) starts unzoomed.
-        .onChange(of: window.size) { _, _ in zoom = PhotoZoom() }
+        // A new screen size (rotation, a resized window) starts unzoomed; a
+        // rebuilt picker's first layout from zero is not a new size.
+        .onChange(of: window.size) { old, new in
+            if old != .zero, new != .zero { zoom = PhotoZoom() }
+        }
     }
 
     // MARK: - Strip
@@ -286,14 +347,17 @@ struct PalettePhotoPicker: View {
         }
     }
 
-    /// Up to `visibleBands` share the width; more scroll sideways, keeping
-    /// the selected band in view.
+    /// Up to `visibleBands` share the width. More scroll sideways, with part
+    /// of the next band showing and a fade toward +, keeping the selected
+    /// band in view.
     private var strip: some View {
-        ScrollView(.horizontal) {
+        let scrolls = entries.count > Self.visibleBands
+        let perScreen = scrolls ? CGFloat(Self.visibleBands) + Self.peek : CGFloat(max(entries.count, 1))
+        return ScrollView(.horizontal) {
             HStack(spacing: 0) {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, _ in
                     band(index)
-                        .containerRelativeFrame(.horizontal, count: min(max(entries.count, 1), Self.visibleBands), spacing: 0)
+                        .containerRelativeFrame(.horizontal) { length, _ in length / perScreen }
                 }
             }
             .scrollTargetLayout()
@@ -301,6 +365,18 @@ struct PalettePhotoPicker: View {
         .scrollPosition(id: $scrolledBand, anchor: .center)
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
+        .modifier(TrailingOverflow(hasMore: $stripHasMore))
+        .mask {
+            // The fade is cut out of a full mask, so showing it only animates opacity.
+            Rectangle()
+                .overlay(alignment: .trailing) {
+                    Self.trailingFade
+                        .opacity(scrolls && stripHasMore ? 1 : 0)
+                        .blendMode(.destinationOut)
+                }
+                .compositingGroup()
+                .animation(.easeInOut(duration: 0.25), value: scrolls && stripHasMore)
+        }
         .background {
             if entries.isEmpty {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -308,6 +384,10 @@ struct PalettePhotoPicker: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        // A rebuilt picker (see PalettePhotoPickerState) opens on the selected band.
+        .onAppear {
+            if entries.indices.contains(selected), selected > 0 { scrolledBand = entries[selected].id }
+        }
         .onChange(of: selected) { _, index in
             guard entries.indices.contains(index) else { return }
             let id = entries[index].id
@@ -319,6 +399,19 @@ struct PalettePhotoPicker: View {
                 }
             }
         }
+    }
+
+    /// Clear at the outer edge, eased so it has no visible start line, and
+    /// never fully erasing: the band peeking in stays a faint hint.
+    private static var trailingFade: some View {
+        let stops: [Gradient.Stop] = (0...12).map { i in
+            let x = Double(i) / 12
+            let ease = x * x * x * (x * (x * 6 - 15) + 10)
+            return .init(color: .black.opacity(0.8 * (1 - ease)), location: x)
+        }
+        return LinearGradient(stops: stops, startPoint: .trailing, endPoint: .leading)
+            .frame(width: 40)
+            .allowsHitTesting(false)
     }
 
     private var addButton: some View {
@@ -515,4 +608,22 @@ struct PalettePhotoPicker: View {
         points: [:],
         onDone: { _ in }
     )
+}
+
+/// Whether a horizontal scroll view has content past its trailing edge.
+/// Before iOS 18 there's no scroll geometry to read: any overflow counts.
+private struct TrailingOverflow: ViewModifier {
+    @Binding var hasMore: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.x < geo.contentSize.width - geo.containerSize.width - 2
+            } action: { _, more in
+                hasMore = more
+            }
+        } else {
+            content.onAppear { hasMore = true }
+        }
+    }
 }

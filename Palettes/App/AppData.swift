@@ -67,6 +67,10 @@ class AppData: ObservableObject {
     /// True while the published arrays are being replaced from the store, so
     /// the debounced persistence sinks don't write back what was just read.
     private var isReloading = false
+    /// True only while `load()` assigns the arrays, so those assignments
+    /// aren't mistaken for edits. Edits made later in the reload window are
+    /// still marked dirty and written once it closes.
+    private var isApplyingLoad = false
     /// Bumped on every `reloadFromStore()`; lets `waitUntilLoaded` detect a reload.
     private var reloadGeneration = 0
 
@@ -230,7 +234,7 @@ class AppData: ObservableObject {
         $colors
             .dropFirst()
             .sink { [weak self] _ in
-                guard let self, !self.isReloading else { return }
+                guard let self, !self.isApplyingLoad else { return }
                 self.isDirtyColors = true
             }
             .store(in: &cancellables)
@@ -238,7 +242,7 @@ class AppData: ObservableObject {
         $palettes
             .dropFirst()
             .sink { [weak self] _ in
-                guard let self, !self.isReloading else { return }
+                guard let self, !self.isApplyingLoad else { return }
                 self.isDirtyPalettes = true
             }
             .store(in: &cancellables)
@@ -246,7 +250,7 @@ class AppData: ObservableObject {
         $customTags
             .dropFirst()
             .sink { [weak self] _ in
-                guard let self, !self.isReloading else { return }
+                guard let self, !self.isApplyingLoad else { return }
                 self.isDirtyTags = true
             }
             .store(in: &cancellables)
@@ -345,6 +349,8 @@ class AppData: ObservableObject {
     }
 
     private func load() {
+        isApplyingLoad = true
+        defer { isApplyingLoad = false }
         guard let context = container?.mainContext else {
             colors = []
             palettes = []
@@ -481,6 +487,14 @@ class AppData: ObservableObject {
         var duplicates: [StoredPalette] = []
         for item in existing {
             if byID[item.id] != nil { duplicates.append(item) } else { byID[item.id] = item }
+        }
+        // A duplicate about to go hands its photo to the record that stays,
+        // if that one has none (a photo may have been written to either).
+        for duplicate in duplicates {
+            if let kept = byID[duplicate.id], kept.sourceImageData == nil,
+               let photo = duplicate.sourceImageData {
+                kept.sourceImageData = photo
+            }
         }
 
         for (index, palette) in list.enumerated() {
@@ -663,15 +677,32 @@ class AppData: ObservableObject {
         return try? context.fetch(descriptor).first
     }
 
-    /// Every saved source photo in the current store, by palette id.
-    private func storedSourceImages() -> [UUID: Data] {
-        guard let context = container?.mainContext else { return [:] }
-        let records = (try? context.fetch(FetchDescriptor<StoredPalette>())) ?? []
-        var photos: [UUID: Data] = [:]
-        for record in records {
-            if let data = record.sourceImageData, photos[record.id] == nil { photos[record.id] = data }
+    /// Copies each listed palette's photo from `source` onto its record in the
+    /// current store, one record at a time and saved in small batches, so a
+    /// library full of photos is never all in memory at once. Palettes in
+    /// `skipping` already have a newer photo written. Returns false if a save
+    /// fails.
+    private func carrySourceImages(of ids: [UUID], skipping: Set<UUID>, from source: ModelContainer) -> Bool {
+        guard let context = container?.mainContext else { return false }
+        let from = ModelContext(source)
+        var unsaved = 0
+        for id in ids where !skipping.contains(id) {
+            let copied: Bool = autoreleasepool {
+                var old = FetchDescriptor<StoredPalette>(predicate: #Predicate { $0.id == id })
+                old.fetchLimit = 1
+                guard let photo = (try? from.fetch(old))?.first?.sourceImageData,
+                      let target = storedPalette(id: id) else { return false }
+                target.sourceImageData = photo
+                return true
+            }
+            guard copied else { continue }
+            unsaved += 1
+            if unsaved >= 8 {
+                guard (try? context.save()) != nil else { return false }
+                unsaved = 0
+            }
         }
-        return photos
+        return unsaved == 0 || (try? context.save()) != nil
     }
 
     /// Adds a palette's colors to the Colors library, skipping any hex already
@@ -806,10 +837,6 @@ class AppData: ObservableObject {
 
         let carried = (colors: colors, palettes: palettes, tags: customTags)
         let previous = (container: container, mode: storeMode)
-        // Photos live only on the records; copy them across with the palettes.
-        let carriedPhotos = storedSourceImages()
-        pendingSourceImages.merge(carriedPhotos) { pending, _ in pending }
-
         reloadResetTask?.cancel()
         isReloading = true
         container = newContainer
@@ -834,12 +861,19 @@ class AppData: ObservableObject {
         isDirtyColors = true
         isDirtyPalettes = true
         isDirtyTags = true
+        // Photos not yet written go straight to the new store with their palettes.
+        let freshPhotos = Set(pendingSourceImages.keys)
         persistColors(colors)
         persistPalettes(palettes)
         persistTags(customTags)
-        guard !isDirtyColors, !isDirtyPalettes, !isDirtyTags else {
+        // Photos live only on the records: copy them across with the palettes.
+        // Replacing with iCloud's library carries nothing from this device.
+        let carriesPhotos = !(enabled && choice == .replaceWithICloud)
+        let photosCarried = previous.container.map { old in
+            !carriesPhotos || carrySourceImages(of: carried.palettes.map(\.id), skipping: freshPhotos, from: old)
+        } ?? true
+        guard !isDirtyColors, !isDirtyPalettes, !isDirtyTags, photosCarried else {
             // A write failed: go back to the store we came from.
-            for id in carriedPhotos.keys { pendingSourceImages[id] = nil }
             container = previous.container
             storeMode = previous.mode
             load()

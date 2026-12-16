@@ -43,6 +43,21 @@ final class PaletteSourceImageTests: XCTestCase {
         XCTAssertNotNil(appData.sourceImage(forPalette: new.id))
     }
 
+    /// A palette saved just after a reload (say, a CloudKit import) is
+    /// written once the reload window closes, photo and all.
+    func testAPaletteSavedDuringAReloadIsWritten() async throws {
+        let appData = AppData(inMemory: true)
+        appData.reloadFromStore()
+        let new = palette()
+        appData.palettes.append(new)
+        appData.setSourceImage(photo(), forPalette: new.id)
+
+        try await Task.sleep(for: .seconds(1.2))
+        let context = try XCTUnwrap(appData.testContext)
+        let record = try XCTUnwrap(try context.fetch(FetchDescriptor<StoredPalette>()).first { $0.id == new.id })
+        XCTAssertNotNil(record.sourceImageData)
+    }
+
     func testANewPhotoReplacesTheOldOne() async throws {
         let appData = AppData(inMemory: true)
         let new = palette()
