@@ -21,7 +21,7 @@ struct PaletteEditSheet: View {
         )
     }
 
-    private func save(_ draft: PaletteDraft, name: String) {
+    private func save(_ draft: PaletteDraft, name: String, photo: UIImage?) {
         guard draft.canSave else { return }
         let colors = draft.finalizedColors()
         if let index = appData.palettes.firstIndex(where: { $0.id == palette.id }) {
@@ -34,6 +34,8 @@ struct PaletteEditSheet: View {
                 // doesn't know yet join it, existing library colors never change.
                 appData.addPaletteColorsToLibrary(colors, isGenerated: false)
             }
+            // A new photo replaces the one the palette was made from.
+            if let photo { appData.setSourceImage(photo, forPalette: palette.id) }
         }
         dismiss()
     }

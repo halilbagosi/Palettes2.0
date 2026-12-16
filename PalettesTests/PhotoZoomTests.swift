@@ -28,6 +28,25 @@ final class PhotoZoomTests: XCTestCase {
         XCTAssertEqual(rect.midY, window.midY, accuracy: 0.001)
     }
 
+    func testAnOffCenterPhotoGlidesToTheMiddleAsItGrows() {
+        // Resting above a bottom panel, in a full-screen window.
+        let resting = CGRect(x: 0, y: 200, width: 400, height: 200)
+        let center = CGPoint(x: 200, y: 300)
+        var zoom = PhotoZoom()
+        zoom.pinch(by: 1.02, from: center, to: center, base: resting, window: window)
+        // Barely zoomed: still about where it rested, no jump to the middle.
+        XCTAssertEqual(zoom.rect(for: resting).midY, 300, accuracy: 2)
+        zoom.pinch(by: 2 / 1.02, from: center, to: center, base: resting, window: window)
+        // A third of the way from its height to the window's: a third of the
+        // way from its resting spot to the middle.
+        XCTAssertEqual(zoom.rect(for: resting).midY, 300 + 100.0 / 3, accuracy: 0.001)
+        zoom.pinch(by: 3, from: center, to: center, base: resting, window: window)
+        // Taller than the window: it covers it.
+        let rect = zoom.rect(for: resting)
+        XCTAssertLessThanOrEqual(rect.minY, window.minY)
+        XCTAssertGreaterThanOrEqual(rect.maxY, window.maxY)
+    }
+
     func testMovingTheFingersPansAZoomedPhoto() {
         var zoom = PhotoZoom()
         let center = CGPoint(x: 200, y: 400)
@@ -60,5 +79,31 @@ final class PhotoZoomTests: XCTestCase {
         XCTAssertEqual(OrbCameraZoom.factor(base: 2, magnification: 0.1, limit: 6), 1, accuracy: 0.001)
         XCTAssertEqual(OrbCameraZoom.limit(deviceMax: 123), OrbCameraZoom.maxFactor)
         XCTAssertEqual(OrbCameraZoom.limit(deviceMax: 0.5), 1)
+    }
+}
+
+@MainActor
+final class PalettePhotoPickerFreshPointTests: XCTestCase {
+    /// Left half red, right half blue.
+    private func color(at point: CGPoint) -> (r: Double, g: Double, b: Double) {
+        point.x < 0.5 ? (255, 0, 0) : (0, 0, 255)
+    }
+
+    func testPicksTheColorTheStripDoesNotHave() {
+        let point = PalettePhotoPicker.freshestPoint(in: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                                     avoiding: ["#FF0000"], color: color(at:))
+        XCTAssertGreaterThan(point.x, 0.5)
+    }
+
+    func testStaysInsideTheVisibleRegion() {
+        let region = CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.3)
+        let point = PalettePhotoPicker.freshestPoint(in: region, avoiding: ["#0000FF"], color: color(at:))
+        XCTAssertTrue(region.contains(point))
+    }
+
+    func testCenterWhenThereIsNothingToAvoid() {
+        let point = PalettePhotoPicker.freshestPoint(in: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                                     avoiding: [], color: color(at:))
+        XCTAssertEqual(point, CGPoint(x: 0.5, y: 0.5))
     }
 }

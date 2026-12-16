@@ -11,6 +11,7 @@ struct CustomizeAppearanceView: View {
     @AppStorage(AccentChoice.storageKey) private var accentStored = AccentChoice.default.rawValue
     @AppStorage(AccentChoice.customHexKey) private var customHex = ""
     @AppStorage(AppAppearance.storageKey) private var appearanceStored = AppAppearance.system.rawValue
+    @AppStorage(TabBarLabels.storageKey) private var tabBarShowsLabels = true
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppIconVersion.storageKey) private var iconStored = ""
     @State private var iconVersion = AppIconVersion.current
@@ -130,6 +131,14 @@ struct CustomizeAppearanceView: View {
                         .accessibilityAddTraits(isCustom ? .isSelected : [])
                     }
                     .padding(.vertical, 4)
+                }
+
+                Section {
+                    Toggle("Show Labels", isOn: $tabBarShowsLabels)
+                } header: {
+                    Text("Tab Bar")
+                } footer: {
+                    Text("Shows each tab's name under its icon.")
                 }
 
                 Section("App Icon") {

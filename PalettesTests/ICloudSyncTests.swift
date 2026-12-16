@@ -3,6 +3,7 @@
 //  PalettesTests
 //
 
+import UIKit
 import XCTest
 import SwiftData
 import CloudKit
@@ -131,6 +132,31 @@ final class ICloudSyncTests: XCTestCase {
         XCTAssertEqual(try stores.paletteNames(.local), ["Synced"], "local store replaced, not merged")
         XCTAssertEqual(try stores.paletteNames(.cloud), ["Synced"])
         XCTAssertFalse(defaults.bool(forKey: ICloudSync.enabledKey))
+    }
+
+    func testPalettePhotosMoveWithTheLibraryBothWays() throws {
+        let stores = Stores()
+        try seed(stores, .local, palettes: ["From a Photo", "Plain"])
+        let appData = AppData(inMemory: true, syncEnabled: false, storeFactory: stores.container)
+        let id = try XCTUnwrap(appData.palettes.first { $0.name == "From a Photo" }?.id)
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).image { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        }
+        appData.setSourceImage(photo, forPalette: id)
+
+        func photos(_ mode: LibraryStoreMode) throws -> [String: Bool] {
+            let records = try XCTUnwrap(stores.byMode[mode]).mainContext.fetch(FetchDescriptor<StoredPalette>())
+            return Dictionary(uniqueKeysWithValues: records.map { ($0.name, $0.sourceImageData != nil) })
+        }
+
+        XCTAssertTrue(appData.setICloudSync(enabled: true, choice: .merge, defaults: defaults))
+        XCTAssertEqual(try photos(.cloud), ["From a Photo": true, "Plain": false])
+        XCTAssertNotNil(appData.sourceImage(forPalette: id))
+
+        XCTAssertTrue(appData.setICloudSync(enabled: false, defaults: defaults))
+        XCTAssertEqual(try photos(.local), ["From a Photo": true, "Plain": false])
+        XCTAssertNotNil(appData.sourceImage(forPalette: id))
     }
 
     func testFallsBackToLocalWhenICloudStoreWontOpen() {

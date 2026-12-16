@@ -123,4 +123,74 @@ struct PaletteScanSessionTests {
         #expect(photo.points.count == found.count)
         #expect(photo.points.values.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) })
     }
+
+    @Test func aSavedPhotoReopensWithEveryColorAndNothingToSave() throws {
+        let session = PaletteScanSession()
+        let colors = ["#FF0000", "#0000FF", "#00FF00"].map {
+            PaletteColor(color: Color(hex: $0) ?? .gray, hex: $0, name: $0)
+        }
+        session.openSaved(image: stripes([.red, .blue, .green]), colors: colors)
+        #expect(session.isSavedPhoto)
+        #expect(session.photoToSave(keeping: colors) == nil)
+        #expect(session.sampler != nil)
+        #expect(session.delivery == nil)
+        let photo = session.photoColors(in: colors)
+        #expect(photo.colors.map(\.id) == colors.map(\.id))
+        // Each color starts on its own stripe.
+        let red = try #require(photo.points[colors[0].id])
+        #expect(red.y < 1.0 / 3)
+        // A saved photo is changed, never removed.
+        #expect(session.removePhoto() == nil)
+    }
+
+    @Test func aNewPhotoReplacesTheSavedOneAndIsSaved() async {
+        let session = PaletteScanSession()
+        let colors = [PaletteColor(color: .red, hex: "#FF0000", name: "Red")]
+        session.openSaved(image: stripes([.red, .blue]), colors: colors)
+        session.load(photo: stripes([.systemPurple, .systemYellow]))
+        await session.waitForLoad()
+        #expect(!session.isSavedPhoto)
+        let delivered = session.delivery?.colors ?? []
+        #expect(session.photoToSave(keeping: delivered) != nil)
+        // Once none of its colors are left, the photo isn't kept.
+        #expect(session.photoToSave(keeping: colors) == nil)
+        #expect(session.delivery?.replacing == Set(colors.map(\.id)))
+    }
+
+    @Test func undoingAPhotoChangeBringsBackTheSavedPhoto() async throws {
+        let session = PaletteScanSession()
+        let colors = [PaletteColor(color: .red, hex: "#FF0000", name: "Red")]
+        let saved = stripes([.red, .blue])
+        session.openSaved(image: saved, colors: colors)
+        session.load(photo: stripes([.systemPurple, .systemYellow]))
+        await session.waitForLoad()
+        session.takeDelivery()
+        #expect(session.revertPhotoChange())
+        #expect(session.image === saved)
+        #expect(session.isSavedPhoto)
+        #expect(session.photoToSave(keeping: colors) == nil)
+        #expect(session.photoColors(in: colors).colors.map(\.id) == colors.map(\.id))
+        // Only once.
+        #expect(!session.revertPhotoChange())
+    }
+
+    @Test func aFirstPhotoHasNothingToRevertTo() async {
+        let session = PaletteScanSession()
+        session.load(photo: stripes([.systemRed, .systemBlue]))
+        await session.waitForLoad()
+        #expect(!session.revertPhotoChange())
+        #expect(session.image != nil)
+    }
+
+    @Test func colorsAddedInThePickerJoinThePhoto() async {
+        let session = PaletteScanSession()
+        session.load(photo: stripes([.systemRed, .systemBlue]))
+        await session.waitForLoad()
+        let found = session.delivery?.colors ?? []
+        let added = PaletteColor(color: .green, hex: "#00FF00", name: "Green")
+        session.adopt([added.id: CGPoint(x: 0.2, y: 0.8)])
+        let photo = session.photoColors(in: found + [added])
+        #expect(photo.colors.last?.id == added.id)
+        #expect(photo.points[added.id] == CGPoint(x: 0.2, y: 0.8))
+    }
 }

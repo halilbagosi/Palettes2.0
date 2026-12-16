@@ -65,6 +65,10 @@ final class StoredPalette {
     /// these were recorded).
     var generationMode: String = ""
     var generationVibe: String = ""
+    /// The photo the palette's colors were picked from (JPEG), when it was
+    /// made from one. Kept outside the record so loading the library doesn't
+    /// read it; AppData fetches it only when the palette is edited.
+    @Attribute(.externalStorage) var sourceImageData: Data? = nil
 
     init(
         id: UUID,
