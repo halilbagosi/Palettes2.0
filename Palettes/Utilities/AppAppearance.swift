@@ -124,6 +124,11 @@ enum AppIconVersion: String, CaseIterable, Identifiable {
     }
 }
 
+/// Whether the tab bar shows each tab's name under its icon.
+enum TabBarLabels {
+    static let storageKey = "tabBarShowsLabels"
+}
+
 /// Whether the app follows the system's light or dark mode, or stays in one.
 enum AppAppearance: String, CaseIterable, Identifiable {
     case system, light, dark

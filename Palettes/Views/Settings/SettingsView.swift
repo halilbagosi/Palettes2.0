@@ -18,6 +18,7 @@ struct SettingsView: View {
     @State private var showCustomize = false
     @State private var showMergeChoice = false
     @State private var showTurnOffConfirmation = false
+    @State private var showWhatsNew = false
     @AppStorage(AppIconVersion.storageKey) private var iconStored = ""
 
     private var iconVersion: AppIconVersion {
@@ -192,6 +193,16 @@ struct SettingsView: View {
                             tint: .purple
                         )
                     }
+                    Button {
+                        showWhatsNew = true
+                    } label: {
+                        SettingsRowLabel(
+                            title: "What's New",
+                            subtitle: "See what Palettes \(WhatsNew.release) brings",
+                            systemImage: "gift.fill",
+                            tint: .pink
+                        )
+                    }
                     Link(destination: AppLinks.supportPage) {
                         SettingsRowLabel(title: "Help & Support", systemImage: "questionmark.circle.fill", tint: .teal, accessory: .external)
                     }
@@ -244,6 +255,10 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $showWhatsNew, onDismiss: { WhatsNew.markSeen() }) {
+                WhatsNewView { showWhatsNew = false }
+                    .presentationDetents([.large])
             }
             .sheet(isPresented: $showCustomize) {
                 CustomizeAppearanceView()

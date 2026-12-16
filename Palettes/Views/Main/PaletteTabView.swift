@@ -23,6 +23,9 @@ struct PaletteTabView: View {
     @State private var selectedTab: TabValue = .palettes
     @State private var restoredTab = false
     @AppStorage(OnboardingKeys.didComplete) private var didCompleteOnboarding = false
+    /// Settings ▸ Customize ▸ Tab Bar: off shows the icons alone.
+    @AppStorage(TabBarLabels.storageKey) private var tabBarShowsLabels = true
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// What the cover is actually bound to. It follows `showsOnboarding`, but
     /// a replay is presented a beat later: on iOS 17 a cover asked for while
     /// the Settings sheet is still finishing its dismissal is silently
@@ -33,6 +36,8 @@ struct PaletteTabView: View {
     @State private var sharedLink: SharedLink?
     /// One that arrived during onboarding, shown once it's done.
     @State private var pendingSharedLink: SharedLink?
+    /// The What's New card, shown once after an update.
+    @State private var isShowingWhatsNew = false
 
     private var showsOnboarding: Bool { !didCompleteOnboarding }
 
@@ -100,6 +105,7 @@ struct PaletteTabView: View {
             // (a cover that starts out shown slides up, carrying the island's
             // black pill with it); it fades its content in instead.
             if onboardingWanted { presentOnboarding(after: .zero) }
+            presentWhatsNewIfNeeded()
             #if DEBUG
             if ScreenshotSeed.opensSettings {
                 Task {
@@ -158,6 +164,8 @@ struct PaletteTabView: View {
                     appData.pendingOpenPaletteID = id
                 }
                 didCompleteOnboarding = true
+                // Onboarding showed the app as it is now; What's New would repeat it.
+                WhatsNew.markSeen()
             }
             .environmentObject(appData)
             .toastOverlay()
@@ -166,10 +174,15 @@ struct PaletteTabView: View {
             .modifier(FadeInOnAppear())
             .presentationBackground(.clear)
         }
+        .sheet(isPresented: $isShowingWhatsNew, onDismiss: { WhatsNew.markSeen() }) {
+            WhatsNewView { isShowingWhatsNew = false }
+                .presentationDetents([.large])
+                .formPresentationSizing()
+        }
         // Once onboarding is out of the way: "Sync with iCloud?", asked once.
-        .iCloudSyncPrompt(appData: appData, isReady: !isOnboardingPresented && !router.isShowingSettings)
+        .iCloudSyncPrompt(appData: appData, isReady: !isOnboardingPresented && !router.isShowingSettings && !isShowingWhatsNew)
         // After a few saved palettes: the system's rating prompt, once per version.
-        .reviewPrompt(paletteCount: appData.palettes.count, isReady: !isOnboardingPresented && !router.isShowingSettings)
+        .reviewPrompt(paletteCount: appData.palettes.count, isReady: !isOnboardingPresented && !router.isShowingSettings && !isShowingWhatsNew)
         // Belt and braces for the replay: re-check whenever defaults change.
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             if onboardingWanted, !isOnboardingPresented {
@@ -214,6 +227,24 @@ struct PaletteTabView: View {
         }
     }
 
+    /// After an update, once the window has settled: the release's What's
+    /// New, unless onboarding is about to run (it marks the release seen).
+    private func presentWhatsNewIfNeeded() {
+        var forced = false
+        #if DEBUG
+        // -whatsNewShow YES: always show it, for checking the card.
+        forced = UserDefaults.standard.bool(forKey: "whatsNewShow")
+        if ScreenshotSeed.isActive, !forced { return }
+        #endif
+        guard !onboardingWanted, forced || WhatsNew.shouldPresentAtLaunch() else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !onboardingWanted, !isOnboardingPresented, sharedLink == nil,
+                  !router.isShowingSettings, !router.isCreatingPalette, !router.isCreatingColor else { return }
+            isShowingWhatsNew = true
+        }
+    }
+
     /// Presents the cover once whatever was on screen has fully gone.
     private func presentOnboarding(after delay: Duration) {
         presentTask?.cancel()
@@ -232,23 +263,31 @@ struct PaletteTabView: View {
     @available(iOS 18.0, *)
     private var modernTabView: some View {
         TabView(selection: $selectedTab) {
-            Tab("Palettes", systemImage: "swatchpalette.fill", value: TabValue.palettes) {
+            Tab(value: TabValue.palettes) {
                 PaletteView()
+            } label: {
+                tabLabel("Palettes", systemImage: "swatchpalette.fill")
             }
 
-            Tab("Colors", systemImage: "circle.grid.cross.fill", value: TabValue.colors) {
+            Tab(value: TabValue.colors) {
                 ColorsView()
+            } label: {
+                tabLabel("Colors", systemImage: "circle.grid.cross.fill")
             }
 
             // AI generation relies on Apple Intelligence (iOS 26, eligible hardware).
             if #available(iOS 26.0, *), AppleIntelligence.isDeviceSupported {
-                Tab("Generate", systemImage: "sparkles", value: TabValue.generate) {
+                Tab(value: TabValue.generate) {
                     GenerateView()
+                } label: {
+                    tabLabel("Generate", systemImage: "sparkles")
                 }
             }
 
             Tab(value: TabValue.search, role: .search) {
                 SearchView()
+            } label: {
+                tabLabel("Search", systemImage: "magnifyingglass")
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -260,16 +299,29 @@ struct PaletteTabView: View {
     private var legacyTabView: some View {
         TabView(selection: $selectedTab) {
             PaletteView()
-                .tabItem { Label("Palettes", systemImage: "swatchpalette.fill") }
+                .tabItem { tabLabel("Palettes", systemImage: "swatchpalette.fill") }
                 .tag(TabValue.palettes)
 
             ColorsView()
-                .tabItem { Label("Colors", systemImage: "circle.grid.cross.fill") }
+                .tabItem { tabLabel("Colors", systemImage: "circle.grid.cross.fill") }
                 .tag(TabValue.colors)
 
             SearchView()
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                .tabItem { tabLabel("Search", systemImage: "magnifyingglass") }
                 .tag(TabValue.search)
+        }
+    }
+
+    /// A tab's icon, with its name under it unless labels are turned off.
+    /// The name stays the accessibility label either way.
+    @ViewBuilder
+    private func tabLabel(_ title: String, systemImage: String) -> some View {
+        // The setting is for the phone's tab bar; a sidebar row needs its name.
+        if tabBarShowsLabels || horizontalSizeClass == .regular {
+            Label(title, systemImage: systemImage)
+        } else {
+            Image(systemName: systemImage)
+                .accessibilityLabel(title)
         }
     }
 
@@ -340,6 +392,8 @@ struct PaletteTabView: View {
     /// Settings or a creation sheet, and run `body` once it has gone.
     private func afterClosingSheets(_ body: @escaping () -> Void) {
         let sheetWasUp = router.isShowingSettings || router.isCreatingPalette || router.isCreatingColor
+            || isShowingWhatsNew
+        isShowingWhatsNew = false
         router.isShowingSettings = false
         router.isCreatingPalette = false
         router.isCreatingColor = false
@@ -357,14 +411,18 @@ struct PaletteTabView: View {
             canGenerate: AppleIntelligence.isDeviceSupported,
             selectTab: { tab in selectedTab = tab },
             newPalette: {
-                selectedTab = .palettes
-                router.isCreatingPalette = true
+                afterClosingSheets {
+                    selectedTab = .palettes
+                    router.isCreatingPalette = true
+                }
             },
             newColor: {
-                selectedTab = .colors
-                router.isCreatingColor = true
+                afterClosingSheets {
+                    selectedTab = .colors
+                    router.isCreatingColor = true
+                }
             },
-            showSettings: { router.isShowingSettings = true }
+            showSettings: { afterClosingSheets { router.isShowingSettings = true } }
         )
     }
 }

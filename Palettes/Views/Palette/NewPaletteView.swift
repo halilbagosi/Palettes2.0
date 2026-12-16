@@ -11,7 +11,7 @@ struct NewPaletteView: View {
     /// Colors picked in the Colors tab's select mode, in the order picked.
     var preselectedColors: [ColorViewModel] = []
 
-    @State private var pending: (draft: PaletteDraft, name: String)?
+    @State private var pending: (draft: PaletteDraft, name: String, photo: UIImage?)?
     @State private var showDuplicateAlert = false
     @State private var showNameDuplicateAlert = false
     @State private var duplicateOfName = ""
@@ -39,9 +39,9 @@ struct NewPaletteView: View {
             }
     }
 
-    private func create(_ draft: PaletteDraft, name: String) {
+    private func create(_ draft: PaletteDraft, name: String, photo: UIImage?) {
         guard draft.canSave else { return }
-        pending = (draft, name)
+        pending = (draft, name, photo)
 
         if let existing = appData.existingPalette(matching: draft.colors.map(\.hex)) {
             duplicateOfName = existing.name
@@ -57,12 +57,15 @@ struct NewPaletteView: View {
     }
 
     private func performCreate() {
-        guard let (draft, name) = pending else { return }
+        guard let (draft, name, photo) = pending else { return }
         let colors = draft.finalizedColors()
+        let palette = PaletteViewModel(name: name, paletteColors: colors)
         withAnimation {
-            appData.palettes.append(PaletteViewModel(name: name, paletteColors: colors))
+            appData.palettes.append(palette)
             appData.addPaletteColorsToLibrary(colors, isGenerated: false)
         }
+        // Kept with the palette, so editing it can pick from the photo again.
+        if let photo { appData.setSourceImage(photo, forPalette: palette.id) }
         dismiss()
     }
 }
