@@ -51,8 +51,10 @@ struct PaletteColorRow: View {
     @State private var lastLift: Lift?
 
     /// How far the row must run past an edge before that edge's fade is at
-    /// full strength.
-    private static let fadeLength: CGFloat = 36
+    /// full strength: short, so even a row that only just overflows (six
+    /// colors) fades at its cut-off edge, yet the fade still eases in rather
+    /// than popping as the row scrolls to its end.
+    private static let fadeLength: CGFloat = 12
     /// How wide each edge's fade is: about a tile and a half, so a cut-off
     /// tile dims gradually across its width rather than all at once.
     private static let fadeWidth: CGFloat = 80
@@ -125,8 +127,10 @@ struct PaletteColorRow: View {
         min(max((viewport.minX - contentMinX) / Self.fadeLength, 0), 1)
     }
 
+    /// Counts the last badge's room too: a badge cut off at the edge is as
+    /// much a hard line as a cut-off tile.
     private var trailingFade: CGFloat {
-        min(max((tilesMaxX - viewport.maxX) / Self.fadeLength, 0), 1)
+        min(max((contentMinX + contentWidth - viewport.maxX) / Self.fadeLength, 0), 1)
     }
 
     private var isCutOffLeading: Bool { contentMinX < viewport.minX - 1 }
