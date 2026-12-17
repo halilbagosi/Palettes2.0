@@ -58,20 +58,28 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(Set(WhatsNewPage.all.map(\.id)).count, WhatsNewPage.all.count)
     }
 
-    /// Every recording page ships a recording for every device frame, in
-    /// both schemes, so no device is left with a blank screen.
-    func testEveryRecordingIsBundledForEveryDeviceAndScheme() {
+    /// Every recording page ships a recording for every device frame of
+    /// this idiom, in both schemes, so no device is left with a blank
+    /// screen. The other idiom's are marked for it alone and aren't here;
+    /// run the suite on an iPhone and an iPad to cover both.
+    func testEveryRecordingIsBundledForEveryDeviceAndScheme() throws {
+        let devices = WhatsNewDevice.allCases.filter { $0.idiom == UIDevice.current.userInterfaceIdiom }
+        XCTAssertFalse(devices.isEmpty)
         for page in WhatsNewPage.all {
             guard let media = page.media else { continue }
-            for device in WhatsNewDevice.allCases {
-                XCTAssertNotNil(media.clipURL(for: .light, on: device), "\(media.name) has no light \(device.rawValue) recording")
-                XCTAssertNotNil(media.clipURL(for: .dark, on: device), "\(media.name) has no dark \(device.rawValue) recording")
+            for device in devices {
+                for scheme in [ColorScheme.light, .dark] {
+                    let name = media.clipName(for: scheme, on: device)
+                    let url = try XCTUnwrap(media.clipURL(for: scheme, on: device), "\(name) is missing")
+                    let size = try XCTUnwrap(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+                    XCTAssertEqual(size, NSDataAsset(name: name)?.data.count, "\(name) was written short")
+                }
             }
         }
     }
 
     func testEveryDeviceHasItsFrame() {
-        for device in WhatsNewDevice.allCases {
+        for device in WhatsNewDevice.allCases where device.idiom == UIDevice.current.userInterfaceIdiom {
             XCTAssertNotNil(UIImage(named: device.frame.imageName), "\(device.rawValue) has no frame")
         }
     }

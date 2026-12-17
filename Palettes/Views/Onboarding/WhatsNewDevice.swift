@@ -34,6 +34,15 @@ enum WhatsNewDevice: String, CaseIterable {
         return screen.width > screen.height ? .duoInnerLandscape : .duoInnerPortrait
     }
 
+    /// The idiom whose asset-catalog variants hold this device's frame and
+    /// recordings; thinning leaves the other idiom's out of the download.
+    var idiom: UIUserInterfaceIdiom {
+        switch self {
+        case .iPadLandscape, .iPadPortrait: .pad
+        case .iPhone, .duoInnerLandscape, .duoInnerPortrait, .duoOuter: .phone
+        }
+    }
+
     var frame: DeviceFrame {
         switch self {
         case .iPhone:

@@ -2,7 +2,7 @@
   "images" : [
     {
       "filename" : "frame-light.png",
-      "idiom" : "universal"
+      "idiom" : "ipad"
     },
     {
       "appearances" : [
@@ -12,7 +12,7 @@
         }
       ],
       "filename" : "frame-dark.png",
-      "idiom" : "universal"
+      "idiom" : "ipad"
     }
   ],
   "info" : {
