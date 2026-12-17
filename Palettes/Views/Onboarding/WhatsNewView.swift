@@ -2,14 +2,15 @@
 //  WhatsNewView.swift
 //  Palettes
 //
-//  The What's New card, in the style of onboarding: a phone playing a screen
-//  recording of each new feature, page dots whose current capsule fills as
+//  The What's New card, in the style of onboarding: a device playing a screen
+//  recording of each new feature (the device it's running on, in its frame), page dots whose current capsule fills as
 //  the page plays, the page's title and text, and Continue. Pages turn by
 //  themselves once their recording has played (or after a few seconds for a
 //  still), and by swiping or tapping a dot. VoiceOver and Reduce Motion show
 //  stills and wait for Continue.
 //
 
+import AVFoundation
 import SwiftUI
 
 struct WhatsNewView: View {
@@ -27,6 +28,10 @@ struct WhatsNewView: View {
     @State private var clock: PageClock?
     /// Direction of the last page turn, for the slide.
     @State private var forward = true
+    /// The size of the screen the card is on, which picks the device shown.
+    @State private var screenSize: CGSize = .zero
+    /// The card's safe-area insets on its sides.
+    @State private var sideInsets = EdgeInsets()
 
     /// How long a still stays up.
     static let stillDuration: TimeInterval = 5
@@ -54,22 +59,40 @@ struct WhatsNewView: View {
     private var isLast: Bool { index >= pages.count - 1 }
     private var autoplays: Bool { !voiceOverEnabled && !reduceMotion && scenePhase == .active }
     private var playsClips: Bool { !reduceMotion }
+    private var device: WhatsNewDevice {
+        .current(idiom: UIDevice.current.userInterfaceIdiom, screen: screenSize)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
 
-            stage
-                .frame(maxHeight: .infinity)
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
-                .gesture(swipe)
+            Group {
+                stage
+                    .frame(maxHeight: .infinity)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                    .gesture(swipe)
 
-            copy
+                copy
+            }
+            .padding(balancingInsets)
         }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { sideInsets = $0 }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(ScreenSizeReader { screenSize = $0 })
         .task(id: ClockKey(pageID: page.id, clock: clock, autoplays: autoplays)) { await runClock() }
         .onChange(of: index, initial: true) { _, _ in startClock() }
+        // Another device's recording starts over, and so does the page's time.
+        .onChange(of: device) { _, _ in startClock() }
+    }
+
+    /// Matches the deeper side inset on the other side, so the column sits
+    /// in the middle of the card. The iPhone Duo's outer display keeps its
+    /// status along one side, which would otherwise push it off center.
+    private var balancingInsets: EdgeInsets {
+        let difference = sideInsets.trailing - sideInsets.leading
+        return EdgeInsets(top: 0, leading: max(0, difference), bottom: 0, trailing: max(0, -difference))
     }
 
     // MARK: - Top bar
@@ -80,6 +103,7 @@ struct WhatsNewView: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
+                .padding(balancingInsets)
 
             HStack {
                 Button {
@@ -107,7 +131,7 @@ struct WhatsNewView: View {
         ZStack {
             switch page.content {
             case .media(let media):
-                WhatsNewPhone(media: media, playsClip: playsClips, isPlaying: autoplays) { duration in
+                WhatsNewDeviceView(media: media, device: device, playsClip: playsClips, isPlaying: autoplays) { duration in
                     clipStarted(pageID: page.id, duration: duration)
                 }
             case .notes(let notes):
@@ -154,6 +178,8 @@ struct WhatsNewView: View {
             }
             .id(page.id)
             .transition(reduceMotion ? .opacity : AnyTransition(.blurReplace))
+            // Lines stay a readable length on a wide sheet.
+            .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
             .frame(minHeight: 110, alignment: .top)
             .padding(.horizontal, 28)
@@ -169,6 +195,7 @@ struct WhatsNewView: View {
             .glassButton(prominent: true)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
+            .frame(maxWidth: 440)
             .padding(.horizontal, 32)
         }
         .padding(.bottom, 20)
@@ -194,7 +221,7 @@ struct WhatsNewView: View {
     // MARK: - Autoplay
 
     private var pageWaitsForRecording: Bool {
-        playsClips && page.media?.clipURL(for: colorScheme) != nil
+        playsClips && page.media?.clipURL(for: colorScheme, on: device) != nil
     }
 
     private func startClock() {
@@ -231,43 +258,43 @@ struct WhatsNewView: View {
     }
 }
 
-// MARK: - Phone
+// MARK: - Device
 
-/// A phone showing a recording of the app (or its still), magnified about a
-/// focus point when the page asks.
-private struct WhatsNewPhone: View {
+/// The device in its frame, its screen showing a recording of the app (or a
+/// frame of it), magnified about a focus point when the page asks.
+private struct WhatsNewDeviceView: View {
     let media: WhatsNewMedia
+    let device: WhatsNewDevice
     let playsClip: Bool
     let isPlaying: Bool
     var onClipStart: (TimeInterval) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
-    /// iPhone 18 Pro's screen, which the recordings are made on.
-    private static let aspect: CGFloat = 1206.0 / 2622.0
-
     var body: some View {
         GeometryReader { geo in
-            let height = min(geo.size.height, geo.size.width / Self.aspect)
-            let width = height * Self.aspect
-            let bezel = max(5, width * 0.025)
-            let corner = width * 0.15
+            let frame = device.frame
+            let scale = frame.scale(toFit: geo.size)
+            let radii = frame.radii.scaled(by: scale)
 
-            ZStack {
+            ZStack(alignment: .topLeading) {
                 screen
                     .scaleEffect(media.zoom, anchor: media.focus)
-                    .frame(width: width - bezel * 2, height: height - bezel * 2)
-                    .clipShape(RoundedRectangle(cornerRadius: corner - bezel, style: .continuous))
+                    .frame(width: frame.screen.width * scale, height: frame.screen.height * scale)
+                    .clipShape(UnevenRoundedRectangle(cornerRadii: radii, style: .continuous))
+                    // Black under the screen's corners, in case the
+                    // artwork's bezel curves a little wider than the clip.
+                    .background(
+                        UnevenRoundedRectangle(cornerRadii: radii.scaled(by: 0.6), style: .continuous)
+                            .fill(Color.black)
+                    )
+                    .offset(x: frame.screen.minX * scale, y: frame.screen.minY * scale)
+
+                Image(frame.imageName)
+                    .resizable()
+                    .frame(width: frame.size.width * scale, height: frame.size.height * scale)
             }
-            .frame(width: width, height: height)
-            .background(
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(Color.black)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
-            )
+            .frame(width: frame.size.width * scale, height: frame.size.height * scale, alignment: .topLeading)
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.18), radius: 24, y: 12)
             .position(x: geo.size.width / 2, y: geo.size.height / 2)
         }
@@ -276,24 +303,58 @@ private struct WhatsNewPhone: View {
 
     @ViewBuilder
     private var screen: some View {
-        ZStack {
-            still
-            if playsClip, let url = media.clipURL(for: colorScheme) {
-                LoopingClip(url: url, isPlaying: isPlaying, onStart: onClipStart)
-                    // A new scheme is a different recording.
-                    .id(url)
+        if let url = media.clipURL(for: colorScheme, on: device) {
+            ZStack {
+                ClipStill(url: url, atEnd: !playsClip)
+                if playsClip {
+                    LoopingClip(url: url, isPlaying: isPlaying, onStart: onClipStart)
+                }
             }
+            // Another scheme or device is a different recording.
+            .id(url)
+        } else {
+            Color.black
+        }
+    }
+}
+
+/// One frame of a recording, read from the file: the first, which the
+/// recording takes over from as it starts, or the last, its result.
+private struct ClipStill: View {
+    let url: URL
+    let atEnd: Bool
+
+    @State private var image: CGImage?
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+            }
+        }
+        .task(id: StillKey(url: url, atEnd: atEnd)) {
+            image = await Self.frame(of: url, atEnd: atEnd)
         }
     }
 
-    @ViewBuilder
-    private var still: some View {
-        if UIImage(named: media.name) != nil {
-            Image(media.name)
-                .resizable()
-        } else {
-            Color(.secondarySystemBackground)
+    private struct StillKey: Equatable {
+        let url: URL
+        let atEnd: Bool
+    }
+
+    nonisolated private static func frame(of url: URL, atEnd: Bool) async -> CGImage? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        var time = CMTime.zero
+        if atEnd, let duration = try? await asset.load(.duration) {
+            time = CMTimeSubtract(duration, CMTime(value: 1, timescale: 30))
+            generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 10)
+            generator.requestedTimeToleranceAfter = .zero
         }
+        return try? await generator.image(at: time).image
     }
 }
 
@@ -376,18 +437,31 @@ private struct WhatsNewPageDots: View {
         }
     }
 
+    /// One linear animation from where the page's time stands to its end,
+    /// rather than a timeline redrawing the fill: it runs at the display's
+    /// full rate (120 Hz with ProMotion) and costs no body updates.
     private struct ProgressFill: View {
         let clock: WhatsNewView.PageClock
 
+        @State private var fraction: Double = 0
+
         var body: some View {
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-                GeometryReader { proxy in
-                    Rectangle()
-                        .fill(Color.primary)
-                        .frame(width: proxy.size.width * clock.fraction(at: context.date))
-                }
-            }
-            .clipShape(Capsule())
+            Rectangle()
+                .fill(Color.primary)
+                .scaleEffect(x: fraction, y: 1, anchor: .leading)
+                .clipShape(Capsule())
+                .onAppear(perform: run)
+                .onChange(of: clock) { _, _ in run() }
+        }
+
+        private func run() {
+            let now = Date.now
+            var jump = Transaction(animation: nil)
+            jump.disablesAnimations = true
+            withTransaction(jump) { fraction = clock.fraction(at: now) }
+            let remaining = clock.duration - now.timeIntervalSince(clock.start)
+            guard remaining > 0 else { return }
+            withAnimation(.linear(duration: remaining)) { fraction = 1 }
         }
     }
 }

@@ -54,18 +54,19 @@ enum WhatsNew {
     }
 }
 
-/// A screen recording or still of the app shown on a What's New page.
+/// A screen recording of the app shown on a What's New page.
 struct WhatsNewMedia: Equatable {
-    /// Bundled as `<name>-light.mp4` and `<name>-dark.mp4`; the asset
-    /// catalog's `<name>` image is its first frame, shown before it plays,
-    /// with Reduce Motion, or if the recording is missing.
+    /// Bundled as `<name>-<device>-<light|dark>.mp4`, one per device frame
+    /// (see `WhatsNewDevice`), recorded at 60 fps. Its first frame stands in
+    /// before it plays; with Reduce Motion its last frame, the result, does.
     let name: String
-    /// How far the shot is magnified inside the phone, about `focus`.
+    /// How far the shot is magnified inside the device, about `focus`.
     var zoom: CGFloat = 1
     var focus: UnitPoint = .center
 
-    func clipURL(for colorScheme: ColorScheme) -> URL? {
-        Bundle.main.url(forResource: "\(name)-\(colorScheme == .dark ? "dark" : "light")", withExtension: "mp4")
+    func clipURL(for colorScheme: ColorScheme, on device: WhatsNewDevice) -> URL? {
+        let scheme = colorScheme == .dark ? "dark" : "light"
+        return Bundle.main.url(forResource: "\(name)-\(device.rawValue)-\(scheme)", withExtension: "mp4")
     }
 }
 

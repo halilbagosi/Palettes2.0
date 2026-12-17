@@ -58,20 +58,50 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(Set(WhatsNewPage.all.map(\.id)).count, WhatsNewPage.all.count)
     }
 
-    /// Every recording page ships its first frame, so a missing or slow clip
-    /// never leaves the phone blank.
-    func testEveryRecordingIsBundledInBothSchemes() {
+    /// Every recording page ships a recording for every device frame, in
+    /// both schemes, so no device is left with a blank screen.
+    func testEveryRecordingIsBundledForEveryDeviceAndScheme() {
         for page in WhatsNewPage.all {
             guard let media = page.media else { continue }
-            XCTAssertNotNil(media.clipURL(for: .light), "\(media.name) has no light recording")
-            XCTAssertNotNil(media.clipURL(for: .dark), "\(media.name) has no dark recording")
+            for device in WhatsNewDevice.allCases {
+                XCTAssertNotNil(media.clipURL(for: .light, on: device), "\(media.name) has no light \(device.rawValue) recording")
+                XCTAssertNotNil(media.clipURL(for: .dark, on: device), "\(media.name) has no dark \(device.rawValue) recording")
+            }
         }
     }
 
-    func testEveryRecordingHasAStill() {
-        for page in WhatsNewPage.all {
-            guard let media = page.media else { continue }
-            XCTAssertNotNil(UIImage(named: media.name), "\(media.name) has no still")
+    func testEveryDeviceHasItsFrame() {
+        for device in WhatsNewDevice.allCases {
+            XCTAssertNotNil(UIImage(named: device.frame.imageName), "\(device.rawValue) has no frame")
         }
+    }
+
+    /// The frame's screen is the device's own screen, which the recordings
+    /// are made at, so a recording fills it exactly.
+    func testEachFramesScreenMatchesItsRecordingsShape() {
+        let native: [WhatsNewDevice: CGSize] = [
+            .iPhone: CGSize(width: 1206, height: 2622),
+            .iPadLandscape: CGSize(width: 2420, height: 1668),
+            .iPadPortrait: CGSize(width: 1668, height: 2420),
+            .duoInnerLandscape: CGSize(width: 2853, height: 2007),
+            .duoInnerPortrait: CGSize(width: 2007, height: 2853),
+            .duoOuter: CGSize(width: 1398, height: 2034),
+        ]
+        for device in WhatsNewDevice.allCases {
+            let screen = device.frame.screen
+            XCTAssertEqual(screen.size, native[device], device.rawValue)
+            XCTAssertTrue(CGRect(origin: .zero, size: device.frame.size).contains(screen), device.rawValue)
+        }
+    }
+
+    func testTheDeviceFollowsIdiomAndScreen() {
+        XCTAssertEqual(WhatsNewDevice.current(idiom: .phone, screen: CGSize(width: 402, height: 874)), .iPhone)
+        XCTAssertEqual(WhatsNewDevice.current(idiom: .phone, screen: CGSize(width: 874, height: 402)), .iPhone)
+        XCTAssertEqual(WhatsNewDevice.current(idiom: .phone, screen: .zero), .iPhone)
+        XCTAssertEqual(WhatsNewDevice.current(idiom: .pad, screen: CGSize(width: 1210, height: 834)), .iPadLandscape)
+        XCTAssertEqual(WhatsNewDevice.current(idiom: .pad, screen: CGSize(width: 834, height: 1210)), .iPadPortrait)
+        XCTAssertEqual(WhatsNewDevice.current(idiom: .phone, screen: CGSize(width: 669, height: 951)), .duoInnerPortrait)
+        XCTAssertEqual(WhatsNewDevice.current(idiom: .phone, screen: CGSize(width: 951, height: 669)), .duoInnerLandscape)
+        XCTAssertEqual(WhatsNewDevice.current(idiom: .phone, screen: CGSize(width: 466, height: 678)), .duoOuter)
     }
 }
