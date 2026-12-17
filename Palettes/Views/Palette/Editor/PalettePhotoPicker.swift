@@ -119,8 +119,6 @@ struct PalettePhotoPicker: View {
     /// How much of the next band peeks in once the strip scrolls, so it's
     /// clear there are more.
     private static let peek: CGFloat = 0.5
-    /// More bands sit past the strip's trailing edge (faded toward +).
-    @State private var stripHasMore = false
 
     init(
         image: UIImage,
@@ -348,8 +346,7 @@ struct PalettePhotoPicker: View {
     }
 
     /// Up to `visibleBands` share the width. More scroll sideways, with part
-    /// of the next band showing and a fade toward +, keeping the selected
-    /// band in view.
+    /// of the next band showing, keeping the selected band in view.
     private var strip: some View {
         let scrolls = entries.count > Self.visibleBands
         let perScreen = scrolls ? CGFloat(Self.visibleBands) + Self.peek : CGFloat(max(entries.count, 1))
@@ -365,18 +362,6 @@ struct PalettePhotoPicker: View {
         .scrollPosition(id: $scrolledBand, anchor: .center)
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
-        .modifier(TrailingOverflow(hasMore: $stripHasMore))
-        .mask {
-            // The fade is cut out of a full mask, so showing it only animates opacity.
-            Rectangle()
-                .overlay(alignment: .trailing) {
-                    Self.trailingFade
-                        .opacity(scrolls && stripHasMore ? 1 : 0)
-                        .blendMode(.destinationOut)
-                }
-                .compositingGroup()
-                .animation(.easeInOut(duration: 0.25), value: scrolls && stripHasMore)
-        }
         .background {
             if entries.isEmpty {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -399,19 +384,6 @@ struct PalettePhotoPicker: View {
                 }
             }
         }
-    }
-
-    /// Clear at the outer edge, eased so it has no visible start line, and
-    /// never fully erasing: the band peeking in stays a faint hint.
-    private static var trailingFade: some View {
-        let stops: [Gradient.Stop] = (0...12).map { i in
-            let x = Double(i) / 12
-            let ease = x * x * x * (x * (x * 6 - 15) + 10)
-            return .init(color: .black.opacity(0.8 * (1 - ease)), location: x)
-        }
-        return LinearGradient(stops: stops, startPoint: .trailing, endPoint: .leading)
-            .frame(width: 40)
-            .allowsHitTesting(false)
     }
 
     private var addButton: some View {
@@ -608,22 +580,4 @@ struct PalettePhotoPicker: View {
         points: [:],
         onDone: { _ in }
     )
-}
-
-/// Whether a horizontal scroll view has content past its trailing edge.
-/// Before iOS 18 there's no scroll geometry to read: any overflow counts.
-private struct TrailingOverflow: ViewModifier {
-    @Binding var hasMore: Bool
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: Bool.self) { geo in
-                geo.contentOffset.x < geo.contentSize.width - geo.containerSize.width - 2
-            } action: { _, more in
-                hasMore = more
-            }
-        } else {
-            content.onAppear { hasMore = true }
-        }
-    }
 }
