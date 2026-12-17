@@ -1,0 +1,62 @@
+# What's New clips for 1.3.2: one row per clip.
+# name	recording (in the recordings folder, without .mov)	trims (START=s ENDCUT=s CUT="a,b;c,d", seconds)
+WhatsNewEngine-duo-inner-landscape-dark	dil-engine-dark	
+WhatsNewEngine-duo-inner-landscape-light	dil-engine-light	
+WhatsNewEngine-duo-inner-portrait-dark	dip-engine-dark	
+WhatsNewEngine-duo-inner-portrait-light	dip-engine-light	
+WhatsNewEngine-duo-outer-dark	do-engine-dark	START=1.0
+WhatsNewEngine-duo-outer-light	do-engine-light	
+WhatsNewEngine-ipad-landscape-dark	ipl-engine-dark	CUT="0,1.0"
+WhatsNewEngine-ipad-landscape-light	ipl-engine-light	
+WhatsNewEngine-ipad-portrait-dark	ipp-engine-dark	CUT="0,0.8"
+WhatsNewEngine-ipad-portrait-light	ipp-engine-light	
+WhatsNewEngine-iphone-dark	engine-dark	CUT="3.4,8.4"
+WhatsNewEngine-iphone-light	engine-light	CUT="2.8,4.6"
+WhatsNewKeepPhoto-duo-inner-landscape-dark	dil-keepphoto-dark	
+WhatsNewKeepPhoto-duo-inner-landscape-light	dil-keepphoto-light	
+WhatsNewKeepPhoto-duo-inner-portrait-dark	dip-keepphoto-dark	
+WhatsNewKeepPhoto-duo-inner-portrait-light	dip-keepphoto-light	
+WhatsNewKeepPhoto-duo-outer-dark	do-keepphoto-dark	
+WhatsNewKeepPhoto-duo-outer-light	do-keepphoto-light	
+WhatsNewKeepPhoto-ipad-landscape-dark	ipl-keepphoto-dark	
+WhatsNewKeepPhoto-ipad-landscape-light	ipl-keepphoto-light	
+WhatsNewKeepPhoto-ipad-portrait-dark	ipp-keepphoto-dark	
+WhatsNewKeepPhoto-ipad-portrait-light	ipp-keepphoto-light	
+WhatsNewKeepPhoto-iphone-dark	keepphoto-dark	
+WhatsNewKeepPhoto-iphone-light	keepphoto-light	
+WhatsNewModes-duo-inner-landscape-dark	dil-modes-dark	START=1.8
+WhatsNewModes-duo-inner-landscape-light	dil-modes-light	START=1.8
+WhatsNewModes-duo-inner-portrait-dark	dip-modes-dark	START=1.8
+WhatsNewModes-duo-inner-portrait-light	dip-modes-light	START=1.8
+WhatsNewModes-duo-outer-dark	do-modes-dark	START=1.8 ENDCUT=1.2
+WhatsNewModes-duo-outer-light	do-modes-light	START=1.8
+WhatsNewModes-ipad-landscape-dark	ipl-modes-dark	
+WhatsNewModes-ipad-landscape-light	ipl-modes-light	START=0.5 CUT="2.2,4.0;6.0,9.6"
+WhatsNewModes-ipad-portrait-dark	ipp-modes-dark	CUT="0,0.7;4.0,6.3"
+WhatsNewModes-ipad-portrait-light	ipp-modes-light	
+WhatsNewModes-iphone-dark	modes-dark	
+WhatsNewModes-iphone-light	modes-light	
+WhatsNewPickMore-duo-inner-landscape-dark	dil-pickmore-dark	
+WhatsNewPickMore-duo-inner-landscape-light	dil-pickmore-light	
+WhatsNewPickMore-duo-inner-portrait-dark	dip-pickmore-dark	
+WhatsNewPickMore-duo-inner-portrait-light	dip-pickmore-light	
+WhatsNewPickMore-duo-outer-dark	do-pickmore-dark	
+WhatsNewPickMore-duo-outer-light	do-pickmore-light	
+WhatsNewPickMore-ipad-landscape-dark	ipl-pickmore-dark	
+WhatsNewPickMore-ipad-landscape-light	ipl-pickmore-light	
+WhatsNewPickMore-ipad-portrait-dark	ipp-pickmore-dark	
+WhatsNewPickMore-ipad-portrait-light	ipp-pickmore-light	
+WhatsNewPickMore-iphone-dark	pickmore-dark	
+WhatsNewPickMore-iphone-light	pickmore-light	
+WhatsNewZoom-duo-inner-landscape-dark	dil-zoom-dark	
+WhatsNewZoom-duo-inner-landscape-light	dil-zoom-light	
+WhatsNewZoom-duo-inner-portrait-dark	dip-zoom-dark	
+WhatsNewZoom-duo-inner-portrait-light	dip-zoom-light	
+WhatsNewZoom-duo-outer-dark	do-zoom-dark	
+WhatsNewZoom-duo-outer-light	do-zoom-light	
+WhatsNewZoom-ipad-landscape-dark	ipl-zoom-dark	
+WhatsNewZoom-ipad-landscape-light	ipl-zoom-light	
+WhatsNewZoom-ipad-portrait-dark	ipp-zoom-dark	
+WhatsNewZoom-ipad-portrait-light	ipp-zoom-light	
+WhatsNewZoom-iphone-dark	zoom-dark	
+WhatsNewZoom-iphone-light	zoom-light	

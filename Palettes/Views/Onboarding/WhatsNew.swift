@@ -11,6 +11,7 @@
 
 import Foundation
 import SwiftUI
+import UIKit
 
 enum WhatsNew {
     static let seenReleaseKey = "whatsNewSeenRelease"
@@ -54,18 +55,57 @@ enum WhatsNew {
     }
 }
 
-/// A screen recording or still of the app shown on a What's New page.
+/// A screen recording of the app shown on a What's New page.
 struct WhatsNewMedia: Equatable {
-    /// Bundled as `<name>-light.mp4` and `<name>-dark.mp4`; the asset
-    /// catalog's `<name>` image is its first frame, shown before it plays,
-    /// with Reduce Motion, or if the recording is missing.
+    /// An asset-catalog data set `<name>-<device>-<light|dark>`, one per
+    /// device frame (see `WhatsNewDevice`), recorded at 60 fps. Its first
+    /// frame stands in before it plays; with Reduce Motion its last frame,
+    /// the result, does.
     let name: String
-    /// How far the shot is magnified inside the phone, about `focus`.
+    /// How far the shot is magnified inside the device, about `focus`.
     var zoom: CGFloat = 1
     var focus: UnitPoint = .center
 
-    func clipURL(for colorScheme: ColorScheme) -> URL? {
-        Bundle.main.url(forResource: "\(name)-\(colorScheme == .dark ? "dark" : "light")", withExtension: "mp4")
+    func clipName(for colorScheme: ColorScheme, on device: WhatsNewDevice) -> String {
+        "\(name)-\(device.rawValue)-\(colorScheme == .dark ? "dark" : "light")"
+    }
+
+    func clipURL(for colorScheme: ColorScheme, on device: WhatsNewDevice) -> URL? {
+        WhatsNewClips.url(named: clipName(for: colorScheme, on: device))
+    }
+}
+
+/// The recordings live in the asset catalog, each data set marked for the
+/// iPhone (iPhone and Duo frames) or the iPad, so App Store thinning sends a
+/// device only its own. AVFoundation plays files, so a recording is written
+/// to Caches the first time it is asked for in a launch.
+enum WhatsNewClips {
+    private static var written: [String: URL] = [:]
+    private static var clearedThisLaunch = false
+
+    static var directory: URL {
+        URL.cachesDirectory.appending(path: "WhatsNew", directoryHint: .isDirectory)
+    }
+
+    static func url(named name: String) -> URL? {
+        if let url = written[name] { return url }
+        guard let asset = NSDataAsset(name: name) else { return nil }
+        let files = FileManager.default
+        // Written fresh each launch, so an update's re-recorded clip never
+        // plays an older copy, and clips a release dropped don't linger.
+        if !clearedThisLaunch {
+            clearedThisLaunch = true
+            try? files.removeItem(at: directory)
+        }
+        do {
+            try files.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appending(path: "\(name).mp4")
+            try asset.data.write(to: url, options: .atomic)
+            written[name] = url
+            return url
+        } catch {
+            return nil
+        }
     }
 }
 

@@ -23,7 +23,9 @@ struct LoopingClip: View {
     @State private var player: LoopingClipPlayer?
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isPlaying)) { context in
+        // Every display refresh (120 Hz with ProMotion), so each of the
+        // recording's 60 frames a second is shown on time.
+        TimelineView(.animation(minimumInterval: nil, paused: !isPlaying)) { context in
             if let frame = player?.frame(at: context.date) {
                 Image(decorative: frame, scale: 1)
                     .resizable()
