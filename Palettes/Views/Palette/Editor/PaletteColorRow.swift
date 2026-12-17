@@ -50,7 +50,12 @@ struct PaletteColorRow: View {
     /// The latest lift, kept past the gesture's reset for its release.
     @State private var lastLift: Lift?
 
+    /// How far the row must run past an edge before that edge's fade is at
+    /// full strength.
     private static let fadeLength: CGFloat = 36
+    /// How wide each edge's fade is: about a tile and a half, so a cut-off
+    /// tile dims gradually across its width rather than all at once.
+    private static let fadeWidth: CGFloat = 80
     /// How close to an edge a held tile's finger starts the row scrolling.
     private static let autoScrollZone: CGFloat = 44
     /// One tile's worth of auto-scroll, and how often it repeats.
@@ -191,19 +196,20 @@ struct PaletteColorRow: View {
     private var edgeFade: some View {
         HStack(spacing: 0) {
             Self.fade(strength: leadingFade, startPoint: .leading, endPoint: .trailing)
-                .frame(width: Self.fadeLength)
+                .frame(width: Self.fadeWidth)
             Rectangle()
             Self.fade(strength: trailingFade, startPoint: .trailing, endPoint: .leading)
-                .frame(width: Self.fadeLength)
+                .frame(width: Self.fadeWidth)
         }
         .padding(.vertical, -24)
     }
 
     /// Clear-ish at the edge (`1 - strength`) to opaque inward, along a
-    /// smoothstep curve so there is no visible line where the fade starts.
+    /// smootherstep curve, flat at both ends, so neither where the fade
+    /// starts nor where it ends shows as a line.
     private static func fade(strength: CGFloat, startPoint: UnitPoint, endPoint: UnitPoint) -> LinearGradient {
-        let stops = stride(from: 0.0, through: 1.0, by: 0.125).map { t in
-            let eased = t * t * (3 - 2 * t)
+        let stops = stride(from: 0.0, through: 1.0, by: 1.0 / 16).map { t in
+            let eased = t * t * t * (t * (t * 6 - 15) + 10)
             return Gradient.Stop(color: .black.opacity(1 - strength * (1 - eased)), location: t)
         }
         return LinearGradient(stops: stops, startPoint: startPoint, endPoint: endPoint)
