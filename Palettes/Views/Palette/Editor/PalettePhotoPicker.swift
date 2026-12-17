@@ -99,8 +99,6 @@ struct PalettePhotoPicker: View {
         get { state.zoom }
         nonmutating set { state.zoom = newValue }
     }
-    /// The band the strip is scrolled to.
-    @State private var scrolledBand: UUID?
     @State private var dragVelocity: CGSize = .zero
     @State private var beforeTouch: BeforeTouch?
     @State private var isTouching = false
@@ -119,8 +117,6 @@ struct PalettePhotoPicker: View {
     /// How much of the next band peeks in once the strip scrolls, so it's
     /// clear there are more.
     private static let peek: CGFloat = 0.5
-    /// More bands sit past the strip's trailing edge (faded toward +).
-    @State private var stripHasMore = false
 
     init(
         image: UIImage,
@@ -348,70 +344,52 @@ struct PalettePhotoPicker: View {
     }
 
     /// Up to `visibleBands` share the width. More scroll sideways, with part
-    /// of the next band showing and a fade toward +, keeping the selected
-    /// band in view.
+    /// of the next band showing, keeping the selected band in view.
     private var strip: some View {
         let scrolls = entries.count > Self.visibleBands
         let perScreen = scrolls ? CGFloat(Self.visibleBands) + Self.peek : CGFloat(max(entries.count, 1))
-        return ScrollView(.horizontal) {
-            HStack(spacing: 0) {
-                ForEach(Array(entries.enumerated()), id: \.element.id) { index, _ in
-                    band(index)
-                        .containerRelativeFrame(.horizontal) { length, _ in length / perScreen }
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, _ in
+                        band(index)
+                            .containerRelativeFrame(.horizontal) { length, _ in length / perScreen }
+                    }
                 }
             }
-            .scrollTargetLayout()
-        }
-        .scrollPosition(id: $scrolledBand, anchor: .center)
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .modifier(TrailingOverflow(hasMore: $stripHasMore))
-        .mask {
-            // The fade is cut out of a full mask, so showing it only animates opacity.
-            Rectangle()
-                .overlay(alignment: .trailing) {
-                    Self.trailingFade
-                        .opacity(scrolls && stripHasMore ? 1 : 0)
-                        .blendMode(.destinationOut)
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .background {
+                if entries.isEmpty {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                 }
-                .compositingGroup()
-                .animation(.easeInOut(duration: 0.25), value: scrolls && stripHasMore)
-        }
-        .background {
-            if entries.isEmpty {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        // A rebuilt picker (see PalettePhotoPickerState) opens on the selected band.
-        .onAppear {
-            if entries.indices.contains(selected), selected > 0 { scrolledBand = entries[selected].id }
-        }
-        .onChange(of: selected) { _, index in
-            guard entries.indices.contains(index) else { return }
-            let id = entries[index].id
-            // Once a new band has been laid out; before, the strip can't find it.
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(60))
-                withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0)) {
-                    scrolledBand = id
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            // A rebuilt picker (see PalettePhotoPickerState) opens on the selected band.
+            .onAppear {
+                if entries.indices.contains(selected), selected > 0 {
+                    proxy.scrollTo(entries[selected].id, anchor: .center)
+                }
+            }
+            .onChange(of: selected) { _, index in
+                guard entries.indices.contains(index) else { return }
+                let id = entries[index].id
+                let scroll = { withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0)) { proxy.scrollTo(id, anchor: .center) } }
+                Task { @MainActor in
+                    // Once a new band has been laid out; before, the strip can't find it.
+                    try? await Task.sleep(for: .milliseconds(60))
+                    guard selected == index else { return }
+                    scroll()
+                    // A band + just added widens the strip as it animates in, and a
+                    // scroll aimed meanwhile stops at the strip's old end, leaving the
+                    // new band a sliver past the edge. Aim again once it's settled.
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard selected == index, entries.indices.contains(index), entries[index].id == id else { return }
+                    scroll()
                 }
             }
         }
-    }
-
-    /// Clear at the outer edge, eased so it has no visible start line, and
-    /// never fully erasing: the band peeking in stays a faint hint.
-    private static var trailingFade: some View {
-        let stops: [Gradient.Stop] = (0...12).map { i in
-            let x = Double(i) / 12
-            let ease = x * x * x * (x * (x * 6 - 15) + 10)
-            return .init(color: .black.opacity(0.8 * (1 - ease)), location: x)
-        }
-        return LinearGradient(stops: stops, startPoint: .trailing, endPoint: .leading)
-            .frame(width: 40)
-            .allowsHitTesting(false)
     }
 
     private var addButton: some View {
@@ -608,22 +586,4 @@ struct PalettePhotoPicker: View {
         points: [:],
         onDone: { _ in }
     )
-}
-
-/// Whether a horizontal scroll view has content past its trailing edge.
-/// Before iOS 18 there's no scroll geometry to read: any overflow counts.
-private struct TrailingOverflow: ViewModifier {
-    @Binding var hasMore: Bool
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: Bool.self) { geo in
-                geo.contentOffset.x < geo.contentSize.width - geo.containerSize.width - 2
-            } action: { _, more in
-                hasMore = more
-            }
-        } else {
-            content.onAppear { hasMore = true }
-        }
-    }
 }
