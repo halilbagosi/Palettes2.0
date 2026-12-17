@@ -55,12 +55,9 @@ struct PaletteColorRow: View {
     /// colors) fades at its cut-off edge, yet the fade still eases in rather
     /// than popping as the row scrolls to its end.
     private static let fadeLength: CGFloat = 12
-    /// How wide each edge's fade is: about a tile, so a cut-off tile dims
-    /// gradually across its width rather than all at once.
-    private static let fadeWidth: CGFloat = 56
-    /// How much of a tile still shows at the very edge, so the fade softens
-    /// the cutoff without erasing what's there.
-    private static let fadeFloor: Double = 0.25
+    /// How wide each edge's fade is: a little over a tile, so a cut-off
+    /// tile dims gradually across its width rather than all at once.
+    private static let fadeWidth: CGFloat = 64
     /// How close to an edge a held tile's finger starts the row scrolling.
     private static let autoScrollZone: CGFloat = 44
     /// One tile's worth of auto-scroll, and how often it repeats.
@@ -211,13 +208,13 @@ struct PaletteColorRow: View {
         .padding(.vertical, -24)
     }
 
-    /// Faint at the edge (down to `fadeFloor` at full strength) to opaque inward, along a
+    /// Clear-ish at the edge (`1 - strength`) to opaque inward, along a
     /// smootherstep curve, flat at both ends, so neither where the fade
     /// starts nor where it ends shows as a line.
     private static func fade(strength: CGFloat, startPoint: UnitPoint, endPoint: UnitPoint) -> LinearGradient {
         let stops = stride(from: 0.0, through: 1.0, by: 1.0 / 16).map { t in
             let eased = t * t * t * (t * (t * 6 - 15) + 10)
-            return Gradient.Stop(color: .black.opacity(1 - strength * (1 - fadeFloor) * (1 - eased)), location: t)
+            return Gradient.Stop(color: .black.opacity(1 - strength * (1 - eased)), location: t)
         }
         return LinearGradient(stops: stops, startPoint: startPoint, endPoint: endPoint)
     }
