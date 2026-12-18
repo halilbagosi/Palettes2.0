@@ -564,9 +564,12 @@ struct ColorsView: View {
         exitSelection()
     }
 
-    /// The selected colors, in library order.
+    /// The selected colors, in the order the library shows them (any no
+    /// longer shown, after a filter change, follow in library order).
     private var selectedColors: [ColorViewModel] {
-        appData.colors.filter { selectedIDs.contains($0.id) }
+        let shown = displayedColors.filter { selectedIDs.contains($0.id) }
+        let shownIDs = Set(shown.map(\.id))
+        return shown + appData.colors.filter { selectedIDs.contains($0.id) && !shownIDs.contains($0.id) }
     }
 
     private func shareSelectedColors() {

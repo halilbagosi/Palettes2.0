@@ -16,7 +16,8 @@ struct SelectionBottomBar: ToolbarContent {
     /// will unfavorite; outline = tapping will favorite.
     var favoriteFilled: Bool = false
     let onDelete: () -> Void
-    /// Shares the selection as plain text.
+    /// Shares the selection as plain text (the menu leaves it out when
+    /// `onExport` is set).
     let onShare: () -> Void
     let onFavorite: () -> Void
     /// The other ways out of the Share menu. With any of these, Share opens
@@ -24,6 +25,9 @@ struct SelectionBottomBar: ToolbarContent {
     var onShareLink: (() -> Void)? = nil
     var onSharePNGs: (() -> Void)? = nil
     var onSavePNGsToPhotos: (() -> Void)? = nil
+    /// Palettes only: the Export sheet for the selection (every format,
+    /// with or without tags).
+    var onExport: (() -> Void)? = nil
     /// Colors only: a palette from the selection, enabled for 2 to 20 items.
     var onCreatePalette: (() -> Void)? = nil
 
@@ -70,27 +74,34 @@ struct SelectionBottomBar: ToolbarContent {
 
     @ViewBuilder
     private var shareControl: some View {
-        if onShareLink != nil || onSharePNGs != nil || onSavePNGsToPhotos != nil {
+        if onShareLink != nil || onSharePNGs != nil || onSavePNGsToPhotos != nil || onExport != nil {
             Menu {
                 if let onShareLink {
                     Button(action: onShareLink) {
                         Label("Share Link", systemImage: "link")
                     }
                 }
-                Button(action: onShare) {
-                    Label("Share as Text", systemImage: "text.alignleft")
+                // Export… (palettes) stands in for Share as Text and Share
+                // Images: its HEX List and PNG formats cover both, with a
+                // choice of tags.
+                if onExport == nil {
+                    Button(action: onShare) {
+                        Label("Share as Text", systemImage: "text.alignleft")
+                    }
                 }
-                if onSharePNGs != nil || onSavePNGsToPhotos != nil {
-                    Section(count == 1 ? "PNG" : "PNGs") {
-                        if let onSharePNGs {
-                            Button(action: onSharePNGs) {
-                                Label(count == 1 ? "Share Image" : "Share \(count) Images", systemImage: "photo.on.rectangle")
-                            }
+                Section {
+                    if let onExport {
+                        Button(action: onExport) {
+                            Label("Export…", systemImage: "square.and.arrow.up.on.square")
                         }
-                        if let onSavePNGsToPhotos {
-                            Button(action: onSavePNGsToPhotos) {
-                                Label("Save to Photos", systemImage: "square.and.arrow.down")
-                            }
+                    } else if let onSharePNGs {
+                        Button(action: onSharePNGs) {
+                            Label(count == 1 ? "Share Image" : "Share \(count) Images", systemImage: "photo.on.rectangle")
+                        }
+                    }
+                    if let onSavePNGsToPhotos {
+                        Button(action: onSavePNGsToPhotos) {
+                            Label("Save to Photos", systemImage: "square.and.arrow.down")
                         }
                     }
                 }

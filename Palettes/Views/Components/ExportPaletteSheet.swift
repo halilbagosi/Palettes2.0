@@ -297,8 +297,8 @@ struct ExportPaletteSheet: View {
 
 // MARK: - Format metadata
 
-/// How the sheet groups formats into chip rows.
-private enum ExportFormatGroup: String, CaseIterable, Identifiable {
+/// How the export sheets group formats into chip rows.
+enum ExportFormatGroup: String, CaseIterable, Identifiable {
     case code, files, quick
 
     var id: String { rawValue }
@@ -320,7 +320,7 @@ private enum ExportFormatGroup: String, CaseIterable, Identifiable {
     }
 }
 
-private extension PaletteExportFormat {
+extension PaletteExportFormat {
     var chipTitle: String {
         switch self {
         case .plainHex: "HEX List"
@@ -411,7 +411,7 @@ private extension PaletteExportFormat {
 
 // MARK: - Pieces
 
-private struct FormatChip: View {
+struct FormatChip: View {
     let format: PaletteExportFormat
     let isSelected: Bool
     var action: () -> Void

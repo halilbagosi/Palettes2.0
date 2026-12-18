@@ -15,6 +15,8 @@ struct PaletteView: View {
     @State private var paletteToDelete: PaletteViewModel?
     @State private var paletteToEdit: PaletteViewModel?
     @State private var paletteToExport: PaletteViewModel?
+    /// Select mode ▸ Share ▸ Export…: the palettes it exports.
+    @State private var batchToExport: PaletteBatch?
     @State private var quickCopyRequest: QuickCopyRequest?
     @State private var showDeleteAlert = false
     @State private var isSelecting = false
@@ -170,6 +172,9 @@ struct PaletteView: View {
                     PaletteEditSheet(palette: palette)
                         .environmentObject(appData)
                         .formPresentationSizing()
+                }
+                .sheet(item: $batchToExport) { batch in
+                    BatchExportSheet(palettes: batch.palettes)
                 }
                 .sheet(item: $paletteToExport) { palette in
                     ExportPaletteSheet(palette: palette)
@@ -452,8 +457,17 @@ struct PaletteView: View {
                         exitSelection()
                     },
                     onShareLink: { LinkSharer.share(palettes: selectedPalettes); exitSelection() },
-                    onSharePNGs: { BatchPNGExport.share(selectedPalettes); exitSelection() },
-                    onSavePNGsToPhotos: { BatchPNGExport.saveToPhotos(selectedPalettes); exitSelection() }
+                    onSavePNGsToPhotos: { BatchPNGExport.saveToPhotos(selectedPalettes); exitSelection() },
+                    onExport: {
+                        let palettes = selectedPalettes
+                        exitSelection()
+                        // One palette gets its own sheet, with the code preview.
+                        if palettes.count == 1 {
+                            paletteToExport = palettes[0]
+                        } else if !palettes.isEmpty {
+                            batchToExport = PaletteBatch(palettes: palettes)
+                        }
+                    }
                 )
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -580,9 +594,12 @@ struct PaletteView: View {
         }
     }
 
-    /// The selected palettes, in library order.
+    /// The selected palettes, in the order the library shows them (any no
+    /// longer shown, after a filter change, follow in library order).
     private var selectedPalettes: [PaletteViewModel] {
-        appData.palettes.filter { selectedIDs.contains($0.id) }
+        let shown = displayedPalettes.filter { selectedIDs.contains($0.id) }
+        let shownIDs = Set(shown.map(\.id))
+        return shown + appData.palettes.filter { selectedIDs.contains($0.id) && !shownIDs.contains($0.id) }
     }
 
     private func shareSelectedPalettes() {
@@ -638,4 +655,10 @@ private extension PaletteViewModel {
         id == other.id && name == other.name && paletteColors == other.paletteColors
             && isFavorite == other.isFavorite && isGenerated == other.isGenerated
     }
+}
+
+/// The palettes a batch export was opened with.
+struct PaletteBatch: Identifiable {
+    let id = UUID()
+    let palettes: [PaletteViewModel]
 }
