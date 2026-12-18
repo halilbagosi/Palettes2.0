@@ -56,9 +56,14 @@ enum ExportFiles {
         return safe.isEmpty ? "palette" : safe
     }
 
-    /// A palette name as a file name: lowercased, spaces as hyphens.
+    /// A palette name as a file name: lowercased, words joined by single
+    /// hyphens ("Sage & Clay" is sage-clay).
     static func slug(_ name: String) -> String {
-        safeName(name.lowercased().replacingOccurrences(of: " ", with: "-"))
+        let words = name.lowercased()
+            .split { $0.isWhitespace || $0 == "-" }
+            .map { String($0.filter { $0.isLetter || $0.isNumber || $0 == "_" }) }
+            .filter { !$0.isEmpty }
+        return safeName(words.joined(separator: "-"))
     }
 
     static func remove(_ url: URL) {
