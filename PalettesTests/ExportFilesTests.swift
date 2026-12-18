@@ -37,6 +37,24 @@ final class ExportFilesTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
     }
 
+    func testBatchNumbersRepeatedNamesInOneFolder() throws {
+        let batch = try ExportFiles.writeBatch([
+            (data: Data("a".utf8), baseName: "sunset"),
+            (data: Data("b".utf8), baseName: "Sunset"),
+            (data: Data("c".utf8), baseName: "../ocean"),
+        ], ext: "png")
+        XCTAssertEqual(batch.files.map(\.lastPathComponent), ["sunset.png", "Sunset-2.png", "ocean.png"])
+        XCTAssertTrue(batch.files.allSatisfy { $0.deletingLastPathComponent().standardizedFileURL == batch.folder.standardizedFileURL })
+        XCTAssertEqual(batch.folder.deletingLastPathComponent().standardizedFileURL, ExportFiles.directory.standardizedFileURL)
+        ExportFiles.remove(batch.folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: batch.folder.path))
+    }
+
+    func testSlugLowercasesAndHyphenates() {
+        XCTAssertEqual(ExportFiles.slug("Kyoto Dusk!"), "kyoto-dusk")
+        XCTAssertEqual(ExportFiles.slug("?!"), "palette")
+    }
+
     func testRemoveAllDeletesEverything() throws {
         let url = try ExportFiles.write(Data("x".utf8), baseName: "a", ext: "json")
         ExportFiles.removeAll()

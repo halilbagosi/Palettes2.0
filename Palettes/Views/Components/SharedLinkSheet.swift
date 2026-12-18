@@ -16,6 +16,9 @@ struct SharedLinkSheet: View {
     enum Destination {
         case palette(UUID)
         case color(UUID)
+        /// A multi-item link: the library its items went into.
+        case palettes
+        case colors
     }
 
     @EnvironmentObject private var appData: AppData
@@ -40,7 +43,7 @@ struct SharedLinkSheet: View {
         switch existing {
         case .palette(let id): appData.palettes.first { $0.id == id }?.name
         case .color(let id): appData.colors.first { $0.id == id }?.name
-        case nil: nil
+        case .palettes, .colors, nil: nil
         }
     }
 

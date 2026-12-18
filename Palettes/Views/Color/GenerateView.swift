@@ -7,6 +7,9 @@ struct GenerateView: View {
     @EnvironmentObject var appData: AppData
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// The form keeps its settings between generations while this tab is
+    /// shown, and starts fresh once the person moves to another tab.
+    @Environment(\.selectedTab) private var selectedTab
 
     private enum Phase { case form, generating, result }
     @State private var phase: Phase = .form
@@ -58,6 +61,9 @@ struct GenerateView: View {
     @State private var showDuplicateAlert = false
     @State private var showNameDuplicateAlert = false
     @State private var duplicateOfName = ""
+    /// Save and Regenerate: generate again once the save goes through,
+    /// including after a duplicate alert's Save Anyway.
+    @State private var regeneratesAfterSave = false
 
     private let sizeOptions = [2, 4, 6, 8, 10, 12]
     private let formOrbDiameter: CGFloat = 156
@@ -151,6 +157,14 @@ struct GenerateView: View {
             .onChange(of: appData.pendingGenerateColorID) {
                 consumePendingColor()
             }
+            .onChange(of: selectedTab) { old, new in
+                // Leaving the tab ends the session: the next visit starts
+                // from a fresh form. A result or a run in progress is left
+                // alone (the tab bar is hidden then; only a link gets here).
+                if old == .generate, new != .generate, phase == .form {
+                    resetForm()
+                }
+            }
         }
     }
 
@@ -180,13 +194,13 @@ struct GenerateView: View {
             }
             .alert("Palette Already Exists", isPresented: $showDuplicateAlert) {
                 Button("Save Anyway") { performSave() }
-                Button("Cancel", role: .cancel) {}
+                Button("Cancel", role: .cancel) { regeneratesAfterSave = false }
             } message: {
                 Text("A palette with these colors already exists as \"\(duplicateOfName)\".")
             }
             .alert("Name Already Exists", isPresented: $showNameDuplicateAlert) {
                 Button("Save Anyway") { performSave() }
-                Button("Cancel", role: .cancel) {}
+                Button("Cancel", role: .cancel) { regeneratesAfterSave = false }
             } message: {
                 Text("A palette named \"\(duplicateOfName)\" already exists.")
             }
@@ -218,7 +232,14 @@ struct GenerateView: View {
                         pendingRefinement = change
                         startGeneration()
                     },
-                    onSave: saveResult,
+                    onSave: {
+                        regeneratesAfterSave = false
+                        saveResult()
+                    },
+                    onSaveAndRegenerate: {
+                        regeneratesAfterSave = true
+                        saveResult()
+                    },
                     screenMargin: screenMargin,
                     styleName: resultRecipe?.style?.displayName
                 )
@@ -1021,8 +1042,24 @@ struct GenerateView: View {
         appData.addPaletteColorsToLibrary(resultPaletteColors, isGenerated: true, source: palette)
 
         ToastManager.shared.show("Palette saved", icon: "checkmark.circle.fill")
-        withAnimation(.smooth(duration: 0.5)) { phase = .form }
-        resetForm()
+        // The form keeps its settings (colors, mode, size, vibe) for the
+        // next generation; only the saved result's own history is cleared.
+        // They reset when the person leaves the tab.
+        clearResultHistory()
+        if regeneratesAfterSave {
+            regeneratesAfterSave = false
+            startGeneration()
+        } else {
+            withAnimation(.smooth(duration: 0.5)) { phase = .form }
+        }
+    }
+
+    /// Forgets what the shown result was built from and the changes made to
+    /// it, so the next Generate starts a new palette from the form.
+    private func clearResultHistory() {
+        pendingRefinement = ""
+        resultRecipe = nil
+        appliedChanges = []
     }
 
     /// The mode the saved palette is credited to: an interface mode by its
@@ -1036,17 +1073,14 @@ struct GenerateView: View {
         }
     }
 
-    /// Fresh form for the next generation after a palette was saved.
-    /// Result state is left alone so the outgoing result view doesn't blank
-    /// mid-transition; it's overwritten by the next generation anyway.
+    /// Fresh form, once the person has left the tab. Result state is left
+    /// alone; it's overwritten by the next generation anyway.
     private func resetForm() {
         paletteSize = nil
         selectedColorIDs = []
         mode = .auto
         vibeDescription = ""
-        pendingRefinement = ""
-        resultRecipe = nil
-        appliedChanges = []
+        clearResultHistory()
         arrivedColors = []
     }
 
