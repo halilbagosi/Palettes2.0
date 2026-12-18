@@ -372,6 +372,28 @@ private struct WhatsNewNotes: View {
     let notes: [WhatsNewNote]
 
     var body: some View {
+        // Where the card can't show every note (a short iPad sheet, a phone
+        // on its side), the notes scroll inside it rather than pushing the
+        // top bar and Continue off the card.
+        ViewThatFits(in: .vertical) {
+            list
+            ScrollView { list }
+                .scrollBounceBehavior(.basedOnSize)
+                .softScrollEdge()
+                // Clip the scrolling notes, not the glass, whose edge a clip
+                // would slice.
+                .clipShape(.rect(cornerRadius: 28, style: .continuous))
+        }
+        .frame(maxWidth: 420)
+        .background {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(.clear)
+                .liquidGlass(.regular, in: .rect(cornerRadius: 28))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: 22) {
             ForEach(notes) { note in
                 HStack(alignment: .top, spacing: 16) {
@@ -393,13 +415,6 @@ private struct WhatsNewNotes: View {
             }
         }
         .padding(24)
-        .frame(maxWidth: 420)
-        .background {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(.clear)
-                .liquidGlass(.regular, in: .rect(cornerRadius: 28))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
