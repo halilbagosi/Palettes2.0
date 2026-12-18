@@ -15,6 +15,8 @@ struct GenerationResultView: View {
     var onRegenerate: () -> Void
     var onDescribeChange: (String) -> Void
     var onSave: () -> Void
+    /// Saves this palette, then generates another from the same settings.
+    var onSaveAndRegenerate: (() -> Void)? = nil
     /// Centre on the screen this far from both edges, ignoring the side safe
     /// area (landscape, where the bars sit on one side; see `centeredOnScreen`).
     var screenMargin: CGFloat?
@@ -71,6 +73,14 @@ struct GenerationResultView: View {
                     Label("Regenerate", systemImage: "arrow.clockwise")
                 }
                 .keyboardShortcut("r", modifiers: .command)
+
+                if let onSaveAndRegenerate {
+                    Button { onSaveAndRegenerate() } label: {
+                        Label("Save and Regenerate", systemImage: "checkmark.arrow.trianglehead.clockwise")
+                    }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .accessibilityHint("Saves this palette and generates another")
+                }
 
                 Button { onSave() } label: {
                     Label("Save", systemImage: "checkmark")

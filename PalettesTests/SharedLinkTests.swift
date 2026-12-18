@@ -119,6 +119,63 @@ final class SharedLinkTests: XCTestCase {
         XCTAssertEqual(read.swatches[0].name, name)
     }
 
+    // MARK: - Several palettes or colors
+
+    private let seaGlass = SharedLink.Entry(name: "Sea Glass", swatches: [
+        .init(hex: "#9AD1D4", name: "Foam", role: "Background"),
+        .init(hex: "#007EA7", name: "Harbor", role: "Brand Blue"),
+    ])
+
+    func testSeveralPalettesRoundTrip() throws {
+        let kyotoEntry = SharedLink.Entry(name: kyoto.name, swatches: kyoto.swatches)
+        let link = SharedLink.palettes([kyotoEntry, seaGlass])
+        XCTAssertTrue(link.isCollection)
+        XCTAssertEqual(link.url.path(), "/p/")
+        let read = try XCTUnwrap(SharedLink(url: link.url))
+        XCTAssertTrue(read.isCollection)
+        XCTAssertEqual(read.allPalettes.map(\.name), ["Kyoto Dusk", "Sea Glass"])
+        XCTAssertEqual(read.allPalettes[0].swatches.map(\.hex), ["#F2A65A", "#C8553D", "#5B3758"])
+        XCTAssertEqual(read.allPalettes[1].swatches.map(\.role), ["Background", "Brand Blue"])
+        XCTAssertEqual(read.name, "Kyoto Dusk")
+    }
+
+    func testOnePaletteMakesAPlainPaletteLink() {
+        let link = SharedLink.palettes([seaGlass])
+        XCTAssertFalse(link.isCollection)
+        XCTAssertEqual(link.url.fragment()?.first, "A", "v2 bytes start 0x02, base64 'A…'")
+        XCTAssertEqual(SharedLink(url: link.url)?.allPalettes, [seaGlass])
+    }
+
+    func testSeveralColorsRoundTripAsAColorLink() throws {
+        let link = SharedLink.colors([(name: "Foam", hex: "#9AD1D4"), (name: "Harbor", hex: "#007ea7"), (name: "Ink", hex: "#111111")])
+        XCTAssertEqual(link.url.path(), "/c/")
+        let read = try XCTUnwrap(SharedLink(url: link.url))
+        XCTAssertTrue(read.isCollection)
+        XCTAssertEqual(read.kind, .color)
+        XCTAssertEqual(read.swatches.map(\.hex), ["#9AD1D4", "#007EA7", "#111111"])
+        XCTAssertEqual(read.swatches.map(\.name), ["Foam", "Harbor", "Ink"])
+        XCTAssertTrue(read.allPalettes.isEmpty)
+    }
+
+    func testOneColorMakesAPlainColorLink() {
+        let link = SharedLink.colors([(name: "Sea Glass", hex: "#9AD1D4")])
+        XCTAssertFalse(link.isCollection)
+        XCTAssertEqual(link.url, SharedLink.color(name: "Sea Glass", hex: "#9AD1D4").url)
+    }
+
+    func testTruncatedMultiPaletteLinkIsRejected() {
+        let fragment = SharedLink.palettes([seaGlass, seaGlass]).url.fragment()!
+        for cut in [2, 6, 10] {
+            let short = String(fragment.dropLast(cut))
+            XCTAssertNil(SharedLink(url: URL(string: "https://palettes.halilbagosi.com/p/#\(short)")!), "cut \(cut)")
+        }
+    }
+
+    func testMultiPaletteBytesOnAColorPathAreRejected() {
+        let fragment = SharedLink.palettes([seaGlass, seaGlass]).url.fragment()!
+        XCTAssertNil(SharedLink(url: URL(string: "https://palettes.halilbagosi.com/c/#\(fragment)")!))
+    }
+
     func testTruncatedLinkIsRejected() {
         let fragment = kyoto.url.fragment()!
         for cut in [4, 8, 12, 20] {

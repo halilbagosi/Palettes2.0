@@ -51,6 +51,15 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: WhatsNew.seenReleaseKey), "2.0")
     }
 
+    /// A tester who closed an earlier build's card for this release sees
+    /// the pages a later build added; once seen, not again.
+    func testPagesAddedInALaterBuildShowAgain() {
+        XCTAssertTrue(WhatsNew.edition.hasPrefix(WhatsNew.release))
+        XCTAssertTrue(WhatsNew.isUnseen(seenRelease: WhatsNew.release))
+        XCTAssertFalse(WhatsNew.isUnseen(seenRelease: WhatsNew.edition))
+        XCTAssertFalse(WhatsNew.isUnseen(seenRelease: "1.4", release: WhatsNew.edition))
+    }
+
     func testGenerationPagesOnlyWhereGenerateExists() {
         let without = WhatsNew.pages(includesGeneration: false)
         XCTAssertFalse(without.contains { $0.needsGeneration })

@@ -13,27 +13,26 @@ import UIKit
 struct ExportPaletteSheet: View {
     let palette: PaletteViewModel
 
-    @State private var selectedFormat: PaletteExportFormat = .css
+    /// The format last picked here, so the next export opens on it.
+    @AppStorage(ExportPreferences.formatKey) private var selectedFormat: PaletteExportFormat = .css
+    @AppStorage(ExportPreferences.includeTagsKey) private var includeTags = true
     /// Bumped on every copy; drives the haptic and the "Copied" label.
     @State private var copyCount = 0
     @State private var showsCopied = false
     @Environment(\.dismiss) private var dismiss
 
     private var output: String {
-        PaletteExporter.export(palette, as: selectedFormat)
+        PaletteExporter.export(palette, as: selectedFormat, includeTags: includeTags)
     }
 
     private var slugifiedPaletteName: String {
-        let lowered = palette.name.lowercased()
-        var result = ""
-        for ch in lowered {
-            if ch.isLetter || ch.isNumber {
-                result.append(ch)
-            } else if ch == " " {
-                result.append("-")
-            }
-        }
-        return result.isEmpty ? "palette" : result
+        ExportFiles.slug(palette.name)
+    }
+
+    /// The tag switch shows only when there are tags to include and the
+    /// format can carry them.
+    private var showsTagToggle: Bool {
+        palette.hasTags && selectedFormat.carriesTags
     }
 
     private var fileName: String {
@@ -47,6 +46,11 @@ struct ExportPaletteSheet: View {
                     header
                         .padding(.horizontal)
                     formatPicker
+                    if showsTagToggle {
+                        tagToggle
+                            .padding(.horizontal)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                     previewCard
                         .padding(.horizontal)
                 }
@@ -62,8 +66,10 @@ struct ExportPaletteSheet: View {
                     SheetCancelButton { dismiss() }
                 }
             }
+            .animation(.snappy(duration: 0.25), value: showsTagToggle)
             .sensoryFeedback(.success, trigger: copyCount)
             .onChange(of: selectedFormat) { showsCopied = false }
+            .onChange(of: includeTags) { showsCopied = false }
             #if DEBUG
             .onAppear {
                 if ScreenshotSeed.isActive,
@@ -119,11 +125,35 @@ struct ExportPaletteSheet: View {
             .padding(.horizontal)
         }
         .scrollIndicators(.hidden)
-        // Keep the selected chip in view, including one picked off-screen.
+        // Keep the selected chip in view, including one picked off-screen
+        // and the remembered one the sheet opens on.
         .onChange(of: selectedFormat) { _, format in
             withAnimation(.snappy) { proxy.scrollTo(format, anchor: .center) }
         }
+        .onAppear { proxy.scrollTo(selectedFormat, anchor: .center) }
         }
+    }
+
+    // MARK: - Tags
+
+    private var tagToggle: some View {
+        Toggle(isOn: $includeTags) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Include Tags")
+                        .font(.subheadline.weight(.semibold))
+                    Text(selectedFormat.tagSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: "tag")
+                    .foregroundStyle(.tint)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     // MARK: - Preview
@@ -151,7 +181,7 @@ struct ExportPaletteSheet: View {
             Divider()
 
             if selectedFormat.sharesAsFile {
-                FilePreview(palette: palette, format: selectedFormat)
+                FilePreview(palette: palette, format: selectedFormat, includeTags: includeTags)
             } else {
                 CodePreview(text: output)
             }
@@ -169,7 +199,18 @@ struct ExportPaletteSheet: View {
     private var actionBar: some View {
         HStack(spacing: 12) {
             if selectedFormat.sharesAsFile {
-                if !selectedFormat.isBinary {
+                if selectedFormat == .png {
+                    Button {
+                        PhotoLibrarySaver.saveWithToast(pngs: [PaletteImageRenderer.pngData(for: palette, includeTags: includeTags)].compactMap { $0 })
+                    } label: {
+                        Label("Save to Photos", systemImage: "square.and.arrow.down")
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .glassButton()
+                } else if !selectedFormat.isBinary {
                     copyButton(prominent: false)
                 }
                 Button {
@@ -233,16 +274,17 @@ struct ExportPaletteSheet: View {
             }
         case .ase:
             // No text fallback for binary formats; nothing to share on failure.
+            // ASE keeps the colors' own names: swatch files have no tags.
             if let url = try? ExportFiles.write(PaletteExporter.aseData(palette), baseName: slugifiedPaletteName, ext: "ase") {
                 ShareSheetPresenter.present(items: [url], cleanup: url)
             }
         case .pdf:
-            if let url = try? ExportFiles.write(PaletteExporter.pdfData(palette), baseName: slugifiedPaletteName, ext: "pdf") {
+            if let url = try? ExportFiles.write(PaletteExporter.pdfData(palette, includeTags: includeTags), baseName: slugifiedPaletteName, ext: "pdf") {
                 ShareSheetPresenter.present(items: [url], cleanup: url)
             }
         case .png:
             // The image itself, not a file, so the sheet offers Save Image.
-            if let image = PaletteImageRenderer.renderImage(for: palette) {
+            if let image = PaletteImageRenderer.renderImage(for: palette, includeTags: includeTags) {
                 ShareSheetPresenter.present(items: [image])
             } else {
                 ToastManager.shared.show("Unable to create PNG", icon: "exclamationmark.triangle")
@@ -255,8 +297,8 @@ struct ExportPaletteSheet: View {
 
 // MARK: - Format metadata
 
-/// How the sheet groups formats into chip rows.
-private enum ExportFormatGroup: String, CaseIterable, Identifiable {
+/// How the export sheets group formats into chip rows.
+enum ExportFormatGroup: String, CaseIterable, Identifiable {
     case code, files, quick
 
     var id: String { rawValue }
@@ -278,7 +320,7 @@ private enum ExportFormatGroup: String, CaseIterable, Identifiable {
     }
 }
 
-private extension PaletteExportFormat {
+extension PaletteExportFormat {
     var chipTitle: String {
         switch self {
         case .plainHex: "HEX List"
@@ -341,6 +383,23 @@ private extension PaletteExportFormat {
         self == .svg || isBinary
     }
 
+    /// Whether the Include Tags switch changes this format.
+    var carriesTags: Bool {
+        switch self {
+        case .plainHex, .coolorsURL, .ase: false
+        default: true
+        }
+    }
+
+    /// What including tags does for this format.
+    var tagSummary: String {
+        switch self {
+        case .css, .scss, .tailwind, .swiftui: "Name variables after each color's tag"
+        case .json: "Add a role field to tagged colors"
+        default: "Show each color's tag under its hex value"
+        }
+    }
+
     var copyTitle: String {
         switch self {
         case .coolorsURL: "Copy Link"
@@ -352,7 +411,7 @@ private extension PaletteExportFormat {
 
 // MARK: - Pieces
 
-private struct FormatChip: View {
+struct FormatChip: View {
     let format: PaletteExportFormat
     let isSelected: Bool
     var action: () -> Void
@@ -428,6 +487,7 @@ private struct CodePreview: View {
 private struct FilePreview: View {
     let palette: PaletteViewModel
     let format: PaletteExportFormat
+    var includeTags = true
 
     private var title: String {
         switch format {
@@ -444,8 +504,8 @@ private struct FilePreview: View {
         switch format {
         case .png: return nil
         case .ase: data = PaletteExporter.aseData(palette)
-        case .pdf: data = PaletteExporter.pdfData(palette)
-        default: data = Data(PaletteExporter.export(palette, as: format).utf8)
+        case .pdf: data = PaletteExporter.pdfData(palette, includeTags: includeTags)
+        default: data = Data(PaletteExporter.export(palette, as: format, includeTags: includeTags).utf8)
         }
         return ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
     }

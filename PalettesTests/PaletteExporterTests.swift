@@ -132,8 +132,47 @@ final class PaletteExporterTests: XCTestCase {
             colorRoles: ["Primary"]
         )
         let output = PaletteExporter.export(palette, as: .svg)
-        XCTAssertTrue(output.contains(">Ocean<"), "SVG label must be the display name: \(output)")
-        XCTAssertFalse(output.contains(">Primary<"), "SVG label must not be the role name: \(output)")
+        XCTAssertTrue(output.contains("font-size=\"10\">Ocean<"), "SVG label must be the display name: \(output)")
+        XCTAssertFalse(output.contains("font-size=\"10\">Primary<"), "SVG label must not be the role name: \(output)")
+        // With tags left out, the role appears nowhere.
+        XCTAssertFalse(PaletteExporter.export(palette, as: .svg, includeTags: false).contains("Primary"))
+    }
+
+    // MARK: - Include tags
+
+    private func taggedPalette() -> PaletteViewModel {
+        PaletteViewModel(
+            name: "Roled",
+            colors: [.blue, .gray],
+            hexCodes: ["#0077BE", "#888888"],
+            colorNames: ["Ocean", "Stone"],
+            colorRoles: ["Primary", ""]
+        )
+    }
+
+    func testSVGAddsATagLineOnlyUnderTaggedColors() {
+        let output = PaletteExporter.export(taggedPalette(), as: .svg)
+        XCTAssertTrue(output.hasPrefix("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"154\" viewBox=\"0 0 200 154\">"), output)
+        XCTAssertTrue(output.contains("<text x=\"50\" y=\"146\" text-anchor=\"middle\" font-family=\"-apple-system, sans-serif\" font-size=\"9\" fill=\"#666666\">Primary</text>"), output)
+        XCTAssertFalse(output.contains("x=\"150\" y=\"146\""), "untagged color gets no tag line: \(output)")
+    }
+
+    func testTagsOffMatchesAnUntaggedPalette() {
+        let untagged = taggedPalette().withoutTags
+        XCTAssertFalse(untagged.hasTags)
+        XCTAssertTrue(taggedPalette().hasTags)
+        for format in PaletteExportFormat.allCases {
+            XCTAssertEqual(PaletteExporter.export(taggedPalette(), as: format, includeTags: false),
+                           PaletteExporter.export(untagged, as: format), format.rawValue)
+        }
+    }
+
+    func testTagsOffNamesCSSVariablesAfterColorsAndDropsJSONRoles() {
+        let css = PaletteExporter.export(taggedPalette(), as: .css, includeTags: false)
+        XCTAssertTrue(css.contains("--ocean: #0077BE;"), css)
+        XCTAssertFalse(css.contains("--primary"), css)
+        XCTAssertTrue(PaletteExporter.export(taggedPalette(), as: .css).contains("--primary: #0077BE;"))
+        XCTAssertFalse(PaletteExporter.export(taggedPalette(), as: .json, includeTags: false).contains("\"role\""))
     }
 
     // MARK: - Slug collision
@@ -456,7 +495,13 @@ final class PaletteExporterTests: XCTestCase {
         }
         let text = page.string ?? ""
         XCTAssertTrue(text.contains("Ocean"), "PDF text should contain display name: \(text)")
-        XCTAssertFalse(text.contains("Primary"), "PDF text should not contain role name: \(text)")
+        // The tag is its own label beside the name, never in its place.
+        XCTAssertTrue(text.contains("Primary"), "PDF text should show the tag: \(text)")
+
+        let untagged = PaletteExporter.pdfData(palette, includeTags: false)
+        let untaggedText = PDFDocument(data: untagged)?.page(at: 0)?.string ?? ""
+        XCTAssertTrue(untaggedText.contains("Ocean"), untaggedText)
+        XCTAssertFalse(untaggedText.contains("Primary"), "tags off: no role in the PDF: \(untaggedText)")
     }
 
     // MARK: - Escaping hardening
