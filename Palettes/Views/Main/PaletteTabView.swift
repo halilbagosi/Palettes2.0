@@ -120,18 +120,11 @@ struct PaletteTabView: View {
             }
         }
         .sheet(item: $sharedLink) { link in
-            SharedLinkSheet(link: link) { destination in
-                // Once the sheet has gone, so the push isn't dropped.
-                Task {
-                    try? await Task.sleep(for: .milliseconds(450))
-                    switch destination {
-                    case .palette(let id):
-                        selectedTab = .palettes
-                        appData.pendingOpenPaletteID = id
-                    case .color(let id):
-                        selectedTab = .colors
-                        appData.pendingOpenColorID = id
-                    }
+            Group {
+                if link.isCollection {
+                    SharedCollectionSheet(link: link, onOpen: openShared)
+                } else {
+                    SharedLinkSheet(link: link, onOpen: openShared)
                 }
             }
             .environmentObject(appData)
@@ -202,6 +195,26 @@ struct PaletteTabView: View {
                         receive(pending)
                     }
                 }
+            }
+        }
+    }
+
+    /// Where a shared link's sheet sends the person once it has saved.
+    private func openShared(_ destination: SharedLinkSheet.Destination) {
+        // Once the sheet has gone, so the push isn't dropped.
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            switch destination {
+            case .palette(let id):
+                selectedTab = .palettes
+                appData.pendingOpenPaletteID = id
+            case .color(let id):
+                selectedTab = .colors
+                appData.pendingOpenColorID = id
+            case .palettes:
+                selectedTab = .palettes
+            case .colors:
+                selectedTab = .colors
             }
         }
     }

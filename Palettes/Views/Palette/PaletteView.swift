@@ -450,7 +450,10 @@ struct PaletteView: View {
                     onFavorite: {
                         appData.setPalettesFavorite(selectedIDs, favorite: !firstSelectedIsFavorite)
                         exitSelection()
-                    }
+                    },
+                    onShareLink: { LinkSharer.share(palettes: selectedPalettes); exitSelection() },
+                    onSharePNGs: { BatchPNGExport.share(selectedPalettes); exitSelection() },
+                    onSavePNGsToPhotos: { BatchPNGExport.saveToPhotos(selectedPalettes); exitSelection() }
                 )
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -577,8 +580,13 @@ struct PaletteView: View {
         }
     }
 
+    /// The selected palettes, in library order.
+    private var selectedPalettes: [PaletteViewModel] {
+        appData.palettes.filter { selectedIDs.contains($0.id) }
+    }
+
     private func shareSelectedPalettes() {
-        let selected = appData.palettes.filter { selectedIDs.contains($0.id) }
+        let selected = selectedPalettes
         guard !selected.isEmpty else { return }
         let text = selected.map { palette in
             "\(palette.name)\n" + palette.hexCodes.joined(separator: ", ")

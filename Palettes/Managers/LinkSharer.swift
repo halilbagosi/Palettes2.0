@@ -21,6 +21,40 @@ enum LinkSharer {
         present(link, title: palette.name, image: thumbnail(hexes: palette.hexCodes))
     }
 
+    /// Several palettes as one link that adds them all.
+    static func share(palettes: [PaletteViewModel]) {
+        guard palettes.count > 1 else {
+            if let palette = palettes.first { share(palette) }
+            return
+        }
+        let link = SharedLink.palettes(palettes.map { palette in
+            SharedLink.Entry(name: palette.name, swatches: palette.paletteColors.map {
+                SharedLink.Swatch(hex: $0.hex, name: $0.name, role: $0.role)
+            })
+        })
+        guard link.fitsInALink, palettes.count <= SharedLink.maximumPalettes else {
+            ToastManager.shared.show("Too many to share as one link", icon: "exclamationmark.triangle")
+            return
+        }
+        // One band per palette, its first color, so the preview reads as many.
+        let bands = palettes.prefix(12).compactMap(\.hexCodes.first)
+        present(link, title: "\(palettes.count) Palettes", image: thumbnail(hexes: bands))
+    }
+
+    /// Several colors as one link that adds them all.
+    static func share(colors: [ColorViewModel]) {
+        guard colors.count > 1 else {
+            if let color = colors.first { share(color) }
+            return
+        }
+        let link = SharedLink.colors(colors.map { (name: $0.name, hex: $0.HEX) })
+        guard link.fitsInALink, colors.count <= SharedLink.maximumColors else {
+            ToastManager.shared.show("Too many to share as one link", icon: "exclamationmark.triangle")
+            return
+        }
+        present(link, title: "\(colors.count) Colors", image: thumbnail(hexes: colors.prefix(12).map(\.HEX)))
+    }
+
     static func share(_ color: ColorViewModel) {
         let link = SharedLink.color(name: color.name, hex: color.HEX)
         present(link, title: "\(color.name) \(color.HEX.uppercased())", image: thumbnail(hexes: [color.HEX]))

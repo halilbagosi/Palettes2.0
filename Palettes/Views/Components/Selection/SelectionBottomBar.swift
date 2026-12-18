@@ -16,8 +16,14 @@ struct SelectionBottomBar: ToolbarContent {
     /// will unfavorite; outline = tapping will favorite.
     var favoriteFilled: Bool = false
     let onDelete: () -> Void
+    /// Shares the selection as plain text.
     let onShare: () -> Void
     let onFavorite: () -> Void
+    /// The other ways out of the Share menu. With any of these, Share opens
+    /// a menu (text, link, PNGs, Photos) instead of sharing text at once.
+    var onShareLink: (() -> Void)? = nil
+    var onSharePNGs: (() -> Void)? = nil
+    var onSavePNGsToPhotos: (() -> Void)? = nil
     /// Colors only: a palette from the selection, enabled for 2 to 20 items.
     var onCreatePalette: (() -> Void)? = nil
 
@@ -36,11 +42,9 @@ struct SelectionBottomBar: ToolbarContent {
 
             Spacer()
 
-            Button(action: onShare) {
-                Label("Share", systemImage: "square.and.arrow.up")
-            }
-            .disabled(count == 0)
-            .accessibilityLabel(count == 1 ? "Share 1 item" : "Share \(count) items")
+            shareControl
+                .disabled(count == 0)
+                .accessibilityLabel(count == 1 ? "Share 1 item" : "Share \(count) items")
 
             Spacer()
 
@@ -61,6 +65,42 @@ struct SelectionBottomBar: ToolbarContent {
             }
             .disabled(count == 0)
             .accessibilityLabel(favoriteFilled ? "Remove from Favorites" : "Add to Favorites")
+        }
+    }
+
+    @ViewBuilder
+    private var shareControl: some View {
+        if onShareLink != nil || onSharePNGs != nil || onSavePNGsToPhotos != nil {
+            Menu {
+                if let onShareLink {
+                    Button(action: onShareLink) {
+                        Label("Share Link", systemImage: "link")
+                    }
+                }
+                Button(action: onShare) {
+                    Label("Share as Text", systemImage: "text.alignleft")
+                }
+                if onSharePNGs != nil || onSavePNGsToPhotos != nil {
+                    Section(count == 1 ? "PNG" : "PNGs") {
+                        if let onSharePNGs {
+                            Button(action: onSharePNGs) {
+                                Label(count == 1 ? "Share Image" : "Share \(count) Images", systemImage: "photo.on.rectangle")
+                            }
+                        }
+                        if let onSavePNGsToPhotos {
+                            Button(action: onSavePNGsToPhotos) {
+                                Label("Save to Photos", systemImage: "square.and.arrow.down")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+        } else {
+            Button(action: onShare) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
         }
     }
 }
