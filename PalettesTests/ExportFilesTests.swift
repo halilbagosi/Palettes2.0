@@ -53,6 +53,8 @@ final class ExportFilesTests: XCTestCase {
     func testSlugLowercasesAndHyphenates() {
         XCTAssertEqual(ExportFiles.slug("Kyoto Dusk!"), "kyoto-dusk")
         XCTAssertEqual(ExportFiles.slug("?!"), "palette")
+        XCTAssertEqual(ExportFiles.slug("Sage & Clay"), "sage-clay")
+        XCTAssertEqual(ExportFiles.slug(" Neon -- Arcade "), "neon-arcade")
     }
 
     func testRemoveAllDeletesEverything() throws {

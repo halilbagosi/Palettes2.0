@@ -60,3 +60,27 @@ WhatsNewZoom-ipad-portrait-dark	ipp-zoom-dark
 WhatsNewZoom-ipad-portrait-light	ipp-zoom-light	
 WhatsNewZoom-iphone-dark	zoom-dark	
 WhatsNewZoom-iphone-light	zoom-light	
+WhatsNewExport-iphone-dark	export-dark	START=1.25 HOLD="3.0,1.3"
+WhatsNewExport-iphone-light	export-light	START=1.05 HOLD="2.7,1.3"
+WhatsNewExport-ipad-portrait-dark	ipp-export-dark	START=3.30 HOLD="2.45,1.3"
+WhatsNewExport-ipad-portrait-light	ipp-export-light	START=1.15 HOLD="2.65,1.3"
+WhatsNewExport-ipad-landscape-dark	ipl-export-dark	START=3.40 HOLD="2.25,1.3"
+WhatsNewExport-ipad-landscape-light	ipl-export-light	START=1.65 HOLD="2.45,1.3"
+WhatsNewExport-duo-inner-portrait-dark	dip-export-dark	START=1.25 HOLD="2.6,1.3"
+WhatsNewExport-duo-inner-portrait-light	dip-export-light	START=1.20 HOLD="2.95,1.3"
+WhatsNewExport-duo-inner-landscape-dark	dil-export-dark	START=1.10 HOLD="2.9,1.3"
+WhatsNewExport-duo-inner-landscape-light	dil-export-light	START=1.10 HOLD="3.15,1.3"
+WhatsNewExport-duo-outer-dark	do-export-dark	START=1.15 HOLD="3.1,1.3"
+WhatsNewExport-duo-outer-light	do-export-light	START=1.15 HOLD="3.4,1.3"
+WhatsNewRegenerate-iphone-dark	regen-dark	
+WhatsNewRegenerate-iphone-light	regen-light	
+WhatsNewRegenerate-ipad-portrait-dark	ipp-regen-dark	
+WhatsNewRegenerate-ipad-portrait-light	ipp-regen-light	
+WhatsNewRegenerate-ipad-landscape-dark	ipl-regen-dark	
+WhatsNewRegenerate-ipad-landscape-light	ipl-regen-light	
+WhatsNewRegenerate-duo-inner-portrait-dark	dip-regen-dark	
+WhatsNewRegenerate-duo-inner-portrait-light	dip-regen-light	
+WhatsNewRegenerate-duo-inner-landscape-dark	dil-regen-dark	
+WhatsNewRegenerate-duo-inner-landscape-light	dil-regen-light	
+WhatsNewRegenerate-duo-outer-dark	do-regen-dark	
+WhatsNewRegenerate-duo-outer-light	do-regen-light	

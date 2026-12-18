@@ -25,7 +25,9 @@ own. `WhatsNewClips` writes the one being shown to Caches for AVFoundation.
 3. **Manifest.** Copy the last release's `<version>.tsv` and list one row per
    clip: its name, the recording, and any trims (`START=` / `ENDCUT=` seconds
    off the ends, `CUT="a,b;c,d"` stretches to drop, in seconds of the
-   retimed clip).
+   retimed clip, `HOLD="t,s;…"`, earliest first, to freeze the frame at t for s seconds,
+   say to leave time to read a menu; also in seconds of the retimed clip,
+   after any CUT).
 4. **Encode.** Run:
 
    ```bash

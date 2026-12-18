@@ -24,7 +24,7 @@ enum WhatsNew {
     /// What a seen card is recorded as: the release, plus the build that
     /// last added pages to it, so a TestFlight tester who closed an earlier
     /// build's card sees it once more. Reset to `release` for a new release.
-    static let edition = "1.3.2.7"
+    static let edition = "1.3.2.8"
 
     /// True until this release's card has been seen. A newer release seen
     /// (after a downgrade) counts as seen: its pages covered this one.
@@ -183,32 +183,16 @@ struct WhatsNewPage: Identifiable, Equatable {
 
     static let exporting = WhatsNewPage(
         id: "exporting",
-        title: "Export and Share in Bulk",
-        subtitle: "Select several palettes or colors and share them together.",
-        content: .notes([
-            WhatsNewNote(symbol: "square.and.arrow.up.on.square", tint: .blue, title: "Export Many at Once",
-                         detail: "Select palettes, then Share ▸ Export…"),
-            WhatsNewNote(symbol: "link", tint: .green, title: "One Link for Everything",
-                         detail: "Send many palettes or colors at once."),
-            WhatsNewNote(symbol: "photo.on.rectangle", tint: .orange, title: "Save to Photos",
-                         detail: "Palette images go straight to Photos."),
-            WhatsNewNote(symbol: "tag", tint: .pink, title: "Include Tags",
-                         detail: "Choose whether exports show tags."),
-            WhatsNewNote(symbol: "clock.arrow.circlepath", tint: .purple, title: "Your Last Format",
-                         detail: "Export opens on the one you used last."),
-        ])
+        title: "Export Palettes Together",
+        subtitle: "Select palettes, then Share ▸ Export… to pick a format, show or hide tags, or save the images to Photos.",
+        content: .media(WhatsNewMedia(name: "WhatsNewExport"))
     )
 
     static let generateFlow = WhatsNewPage(
         id: "generate-flow",
-        title: "Generate Again, Faster",
-        subtitle: "Keep exploring without starting over.",
-        content: .notes([
-            WhatsNewNote(symbol: "checkmark.arrow.trianglehead.clockwise", tint: .green, title: "Save and Regenerate",
-                         detail: "Keep this palette and mix another."),
-            WhatsNewNote(symbol: "slider.horizontal.3", tint: .blue, title: "Your Settings Stay",
-                         detail: "Colors, mode and vibe stay until you leave."),
-        ]),
+        title: "Save and Regenerate",
+        subtitle: "Keep a palette and mix another in one tap. Your colors, mode and vibe stay until you leave Generate.",
+        content: .media(WhatsNewMedia(name: "WhatsNewRegenerate")),
         needsGeneration: true
     )
 
@@ -221,8 +205,10 @@ struct WhatsNewPage: Identifiable, Equatable {
                          detail: "Show icons alone in Settings ▸ Customize."),
             WhatsNewNote(symbol: "star.fill", tint: .yellow, title: "Favorites at a Glance",
                          detail: "Every library card has a favorite star."),
-            WhatsNewNote(symbol: "link", tint: .green, title: "Shorter Share Links",
-                         detail: "Shared palettes and colors make links under half as long."),
+            WhatsNewNote(symbol: "link", tint: .green, title: "Share Links",
+                         detail: "Under half as long, and one can carry many palettes or colors."),
+            WhatsNewNote(symbol: "clock.arrow.circlepath", tint: .orange, title: "Your Last Format",
+                         detail: "Export opens on the format you used last."),
             WhatsNewNote(symbol: "sparkles", tint: .purple, title: "How It Was Made",
                          detail: "Generated palettes and colors show the vibe or mode behind them."),
         ])

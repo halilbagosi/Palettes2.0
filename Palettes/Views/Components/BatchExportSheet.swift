@@ -74,6 +74,16 @@ struct BatchExportSheet: View {
             .sensoryFeedback(.success, trigger: copyCount)
             .onChange(of: selectedFormat) { showsCopied = false }
             .onChange(of: includeTags) { showsCopied = false }
+            #if DEBUG
+            .task {
+                // `-whatsNewDemo export`: tags off, then on again.
+                guard ScreenshotSeed.whatsNewDemo == "export" else { return }
+                for value in [false, true] {
+                    try? await Task.sleep(for: .seconds(1.4))
+                    withAnimation { includeTags = value }
+                }
+            }
+            #endif
         }
     }
 

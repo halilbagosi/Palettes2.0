@@ -152,6 +152,20 @@ struct GenerateView: View {
                 if let names = ScreenshotSeed.generateSelection {
                     selectedColorIDs = Set(appData.colors.filter { names.contains($0.name) }.map(\.id))
                 }
+                if ScreenshotSeed.whatsNewDemo == "regenerate", phase == .form {
+                    // Generate, then Save and Regenerate 16 s after launch,
+                    // once recording has started on the first result.
+                    Task {
+                        let start = ContinuousClock.now
+                        try? await Task.sleep(for: .seconds(1))
+                        startGeneration()
+                        while phase != .result || ContinuousClock.now - start < .seconds(16) {
+                            try? await Task.sleep(for: .milliseconds(200))
+                        }
+                        regeneratesAfterSave = true
+                        saveResult()
+                    }
+                }
                 #endif
             }
             .onChange(of: appData.pendingGenerateColorID) {
