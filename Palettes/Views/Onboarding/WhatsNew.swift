@@ -16,13 +16,19 @@ import UIKit
 enum WhatsNew {
     static let seenReleaseKey = "whatsNewSeenRelease"
 
-    /// The release the pages describe. Bump it together with the pages, and
-    /// everyone who has seen an older card sees the new one once.
+    /// The release the pages describe, as the card's title names it. Bump
+    /// it together with the pages, and everyone who has seen an older card
+    /// sees the new one once.
     static let release = "1.3.2"
+
+    /// What a seen card is recorded as: the release, plus the build that
+    /// last added pages to it, so a TestFlight tester who closed an earlier
+    /// build's card sees it once more. Reset to `release` for a new release.
+    static let edition = "1.3.2.7"
 
     /// True until this release's card has been seen. A newer release seen
     /// (after a downgrade) counts as seen: its pages covered this one.
-    static func isUnseen(seenRelease: String?, release: String = release) -> Bool {
+    static func isUnseen(seenRelease: String?, release: String = edition) -> Bool {
         guard let seenRelease, !seenRelease.isEmpty else { return true }
         return seenRelease.compare(release, options: .numeric) == .orderedAscending
     }
@@ -30,7 +36,7 @@ enum WhatsNew {
     /// At launch: only for someone who finished onboarding on an earlier
     /// launch. Anyone else is about to go through onboarding instead.
     static func shouldPresentAtLaunch(hasCompletedOnboarding: Bool, seenRelease: String?,
-                                      release: String = release) -> Bool {
+                                      release: String = edition) -> Bool {
         hasCompletedOnboarding && isUnseen(seenRelease: seenRelease, release: release)
     }
 
@@ -43,7 +49,7 @@ enum WhatsNew {
 
     /// Records this release as seen: the card was closed, or onboarding
     /// already showed everything in it.
-    static func markSeen(_ defaults: UserDefaults = .standard, release: String = release) {
+    static func markSeen(_ defaults: UserDefaults = .standard, release: String = edition) {
         guard isUnseen(seenRelease: defaults.string(forKey: seenReleaseKey), release: release) else { return }
         defaults.set(release, forKey: seenReleaseKey)
     }
@@ -136,7 +142,7 @@ struct WhatsNewPage: Identifiable, Equatable {
         return nil
     }
 
-    static let all: [WhatsNewPage] = [pickMore, zoom, keepPhoto, engine, modes, more]
+    static let all: [WhatsNewPage] = [pickMore, zoom, keepPhoto, engine, modes, exporting, generateFlow, more]
 
     static let pickMore = WhatsNewPage(
         id: "pick-more",
@@ -172,6 +178,37 @@ struct WhatsNewPage: Identifiable, Equatable {
         title: "New Generation Modes",
         subtitle: "Pick a style in Generate's Mode menu, like Pastel, Earthy, Jewel Tones, Midnight or Neon, or let Auto choose the best fit.",
         content: .media(WhatsNewMedia(name: "WhatsNewModes")),
+        needsGeneration: true
+    )
+
+    static let exporting = WhatsNewPage(
+        id: "exporting",
+        title: "Export and Share in Bulk",
+        subtitle: "Select several palettes or colors and share them together.",
+        content: .notes([
+            WhatsNewNote(symbol: "square.and.arrow.up.on.square", tint: .blue, title: "Export Many at Once",
+                         detail: "Select palettes, then Share ▸ Export…"),
+            WhatsNewNote(symbol: "link", tint: .green, title: "One Link for Everything",
+                         detail: "Send many palettes or colors at once."),
+            WhatsNewNote(symbol: "photo.on.rectangle", tint: .orange, title: "Save to Photos",
+                         detail: "Palette images go straight to Photos."),
+            WhatsNewNote(symbol: "tag", tint: .pink, title: "Include Tags",
+                         detail: "Choose whether exports show tags."),
+            WhatsNewNote(symbol: "clock.arrow.circlepath", tint: .purple, title: "Your Last Format",
+                         detail: "Export opens on the one you used last."),
+        ])
+    )
+
+    static let generateFlow = WhatsNewPage(
+        id: "generate-flow",
+        title: "Generate Again, Faster",
+        subtitle: "Keep exploring without starting over.",
+        content: .notes([
+            WhatsNewNote(symbol: "checkmark.arrow.trianglehead.clockwise", tint: .green, title: "Save and Regenerate",
+                         detail: "Keep this palette and mix another."),
+            WhatsNewNote(symbol: "slider.horizontal.3", tint: .blue, title: "Your Settings Stay",
+                         detail: "Colors, mode and vibe stay until you leave."),
+        ]),
         needsGeneration: true
     )
 

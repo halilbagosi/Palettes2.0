@@ -225,6 +225,9 @@ struct WhatsNewView: View {
     }
 
     private func startClock() {
+        // A page of notes is read at the reader's pace: it waits for
+        // Continue rather than turning on its own.
+        guard page.media != nil else { clock = nil; return }
         clock = pageWaitsForRecording ? nil : PageClock(pageID: page.id, start: .now, duration: Self.stillDuration)
     }
 
@@ -360,7 +363,7 @@ private struct ClipStill: View {
 
 // MARK: - Notes
 
-/// The last page: a short list of smaller changes.
+/// A page of short notes, for changes without a recording.
 private struct WhatsNewNotes: View {
     let notes: [WhatsNewNote]
 
