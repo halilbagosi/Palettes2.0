@@ -326,16 +326,16 @@ struct PaletteTabView: View {
     }
 
     /// A tab's icon, with its name under it unless labels are turned off.
-    /// The name stays the accessibility label either way.
+    /// The name stays the accessibility label either way. The label keeps
+    /// one shape and only its title empties: the tab bar takes a tab's label
+    /// once and updates its text, so swapping in a bare image would only
+    /// show after a relaunch.
     @ViewBuilder
     private func tabLabel(_ title: String, systemImage: String) -> some View {
         // The setting is for the phone's tab bar; a sidebar row needs its name.
-        if tabBarShowsLabels || horizontalSizeClass == .regular {
-            Label(title, systemImage: systemImage)
-        } else {
-            Image(systemName: systemImage)
-                .accessibilityLabel(title)
-        }
+        let showsTitle = tabBarShowsLabels || horizontalSizeClass == .regular
+        Label(showsTitle ? title : "", systemImage: systemImage)
+            .accessibilityLabel(title)
     }
 
     /// A Home Screen quick action (see QuickActions.swift). Ignored until
