@@ -34,6 +34,18 @@ enum WhatsNewDevice: String, CaseIterable {
         return screen.width > screen.height ? .duoInnerLandscape : .duoInnerPortrait
     }
 
+    /// The devices this one becomes when it's turned or folded.
+    var neighbors: [WhatsNewDevice] {
+        switch self {
+        case .iPhone: []
+        case .iPadLandscape: [.iPadPortrait]
+        case .iPadPortrait: [.iPadLandscape]
+        case .duoInnerLandscape: [.duoInnerPortrait, .duoOuter]
+        case .duoInnerPortrait: [.duoInnerLandscape, .duoOuter]
+        case .duoOuter: [.duoInnerPortrait, .duoInnerLandscape]
+        }
+    }
+
     /// The idiom whose asset-catalog variants hold this device's frame and
     /// recordings; thinning leaves the other idiom's out of the download.
     var idiom: UIUserInterfaceIdiom {

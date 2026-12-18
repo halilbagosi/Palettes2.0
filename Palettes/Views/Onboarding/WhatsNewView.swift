@@ -103,9 +103,9 @@ struct WhatsNewView: View {
 
     private var topBar: some View {
         ZStack {
-            Text("What's New in Palettes \(WhatsNew.release)")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+            Text("What's New")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
                 .padding(balancingInsets)
 
@@ -169,7 +169,8 @@ struct WhatsNewView: View {
 
     private var copy: some View {
         VStack(spacing: 14) {
-            WhatsNewPageDots(count: pages.count, current: index, clock: autoplays ? pageClock : nil, select: go(to:))
+            WhatsNewPageDots(count: pages.count, current: index, isTimed: autoplays && page.media != nil,
+                             clock: autoplays ? pageClock : nil, select: go(to:))
 
             VStack(spacing: 8) {
                 Text(page.title)
@@ -277,11 +278,39 @@ private struct WhatsNewDeviceView: View {
     var onClipStart: (TimeInterval) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
+            // Turning an iPad or folding an iPhone Duo is another device:
+            // the old one blurs away as the new one settles in its place.
+            framed(in: geo.size)
+                .id(device)
+                .transition(reduceMotion ? .opacity : AnyTransition(.blurReplace(.downUp)))
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.55), value: device)
+        // The devices this one can turn or fold into have their opening
+        // frames ready, so the incoming screen is never blank.
+        .task(id: StillsKey(media: media.name, device: device, scheme: colorScheme, atEnd: !playsClip)) {
+            for other in device.neighbors {
+                guard let url = media.clipURL(for: colorScheme, on: other) else { continue }
+                _ = await ClipStill.load(url, atEnd: !playsClip)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private struct StillsKey: Equatable {
+        let media: String
+        let device: WhatsNewDevice
+        let scheme: ColorScheme
+        let atEnd: Bool
+    }
+
+    private func framed(in size: CGSize) -> some View {
+        Group {
             let frame = device.frame
-            let scale = frame.scale(toFit: geo.size)
+            let scale = frame.scale(toFit: size)
             let radii = frame.radii.scaled(by: scale)
 
             ZStack(alignment: .topLeading) {
@@ -303,9 +332,8 @@ private struct WhatsNewDeviceView: View {
             }
             .frame(width: frame.size.width * scale, height: frame.size.height * scale, alignment: .topLeading)
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.18), radius: 24, y: 12)
-            .position(x: geo.size.width / 2, y: geo.size.height / 2)
+            .position(x: size.width / 2, y: size.height / 2)
         }
-        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -333,6 +361,12 @@ private struct ClipStill: View {
 
     @State private var image: CGImage?
 
+    init(url: URL, atEnd: Bool) {
+        self.url = url
+        self.atEnd = atEnd
+        _image = State(initialValue: Self.cache.object(forKey: Self.key(url, atEnd))?.image)
+    }
+
     var body: some View {
         ZStack {
             Color.black
@@ -342,8 +376,34 @@ private struct ClipStill: View {
             }
         }
         .task(id: StillKey(url: url, atEnd: atEnd)) {
-            image = await Self.frame(of: url, atEnd: atEnd)
+            image = await Self.load(url, atEnd: atEnd)
         }
+    }
+
+    /// Frames already read, so a device's screen comes up with its picture
+    /// rather than black while the file is read again.
+    private final class Still {
+        nonisolated deinit {}
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    private static let cache: NSCache<NSString, Still> = {
+        let cache = NSCache<NSString, Still>()
+        cache.countLimit = 12
+        return cache
+    }()
+
+    private static func key(_ url: URL, _ atEnd: Bool) -> NSString {
+        "\(url.lastPathComponent)|\(atEnd)" as NSString
+    }
+
+    /// The frame, from the cache or read from the file and kept.
+    static func load(_ url: URL, atEnd: Bool) async -> CGImage? {
+        if let still = cache.object(forKey: key(url, atEnd)) { return still.image }
+        guard let image = await frame(of: url, atEnd: atEnd) else { return nil }
+        cache.setObject(Still(image), forKey: key(url, atEnd))
+        return image
     }
 
     private struct StillKey: Equatable {
@@ -372,6 +432,28 @@ private struct WhatsNewNotes: View {
     let notes: [WhatsNewNote]
 
     var body: some View {
+        // Where the card can't show every note (a short iPad sheet, a phone
+        // on its side), the notes scroll inside it rather than pushing the
+        // top bar and Continue off the card.
+        ViewThatFits(in: .vertical) {
+            list
+            ScrollView { list }
+                .scrollBounceBehavior(.basedOnSize)
+                .softScrollEdge()
+                // Clip the scrolling notes, not the glass, whose edge a clip
+                // would slice.
+                .clipShape(.rect(cornerRadius: 28, style: .continuous))
+        }
+        .frame(maxWidth: 420)
+        .background {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(.clear)
+                .liquidGlass(.regular, in: .rect(cornerRadius: 28))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: 22) {
             ForEach(notes) { note in
                 HStack(alignment: .top, spacing: 16) {
@@ -393,13 +475,6 @@ private struct WhatsNewNotes: View {
             }
         }
         .padding(24)
-        .frame(maxWidth: 420)
-        .background {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(.clear)
-                .liquidGlass(.regular, in: .rect(cornerRadius: 28))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -407,10 +482,12 @@ private struct WhatsNewNotes: View {
 
 /// The current page stretches into a capsule; the rest stay dots. Each dot
 /// jumps to its page. While a page turns by itself, its capsule fills as
-/// the page's time runs.
+/// the page's time runs, and stays empty while its recording starts.
 private struct WhatsNewPageDots: View {
     let count: Int
     let current: Int
+    /// The page turns on its own, so its capsule shows its time.
+    let isTimed: Bool
     let clock: WhatsNewView.PageClock?
     let select: (Int) -> Void
 
@@ -420,9 +497,9 @@ private struct WhatsNewPageDots: View {
                 let isCurrent = index == current
                 Button { select(index) } label: {
                     Capsule()
-                        .fill(isCurrent && clock == nil ? Color.primary : Color.primary.opacity(0.25))
+                        .fill(isCurrent && !isTimed ? Color.primary : Color.primary.opacity(0.25))
                         .overlay(alignment: .leading) {
-                            if isCurrent, let clock { ProgressFill(clock: clock) }
+                            if isCurrent, isTimed { ProgressFill(clock: clock) }
                         }
                         .frame(width: isCurrent ? 22 : 7, height: 7)
                         .padding(.horizontal, 3)
@@ -448,7 +525,9 @@ private struct WhatsNewPageDots: View {
     /// rather than a timeline redrawing the fill: it runs at the display's
     /// full rate (120 Hz with ProMotion) and costs no body updates.
     private struct ProgressFill: View {
-        let clock: WhatsNewView.PageClock
+        /// Nil while the recording starts, as it does again when the device
+        /// changes: the fill drains rather than vanishing.
+        let clock: WhatsNewView.PageClock?
 
         @State private var fraction: Double = 0
 
@@ -462,6 +541,10 @@ private struct WhatsNewPageDots: View {
         }
 
         private func run() {
+            guard let clock else {
+                withAnimation(.smooth(duration: 0.35)) { fraction = 0 }
+                return
+            }
             let now = Date.now
             var jump = Transaction(animation: nil)
             jump.disablesAnimations = true
