@@ -146,6 +146,9 @@ struct PaletteView: View {
         NavigationStack(path: $path) {
             content
                 .onReceive(appData.$palettes) { refreshDisplayed(from: $0) }
+                #if DEBUG
+                .task { await playExportDemo() }
+                #endif
                 .onChange(of: sortRaw) { refreshDisplayed() }
                 .onChange(of: originFilterRaw) { refreshDisplayed() }
                 .onChange(of: favoritesOnly) { refreshDisplayed() }
@@ -550,6 +553,20 @@ struct PaletteView: View {
         guard let firstID = selectionOrder.first(where: { selectedIDs.contains($0) }) else { return false }
         return appData.palettes.first(where: { $0.id == firstID })?.isFavorite ?? false
     }
+
+    #if DEBUG
+    /// `-whatsNewDemo export`: select mode and the first three palettes,
+    /// for the What's New recording (Share ▸ Export… is tapped by hand).
+    private func playExportDemo() async {
+        guard ScreenshotSeed.whatsNewDemo == "export" else { return }
+        try? await Task.sleep(for: .seconds(5)) // time to start recording
+        withAnimation { isSelecting = true }
+        for palette in displayedPalettes.prefix(3) {
+            try? await Task.sleep(for: .seconds(0.5))
+            withAnimation { toggleSelection(palette.id) }
+        }
+    }
+    #endif
 
     private func toggleSelection(_ id: UUID) {
         if selectedIDs.contains(id) {

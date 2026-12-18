@@ -6,7 +6,8 @@
 #
 # For each manifest row (see 1.3.2.tsv) it:
 #   1. masters the recording: trims it, squeezes idle stretches, retimes it
-#      to 60 fps and holds the last frame 1.2 s (lossless, cached);
+#      to 60 fps, holds any HOLD frames and the last frame 1.2 s (lossless,
+#      cached);
 #   2. encodes the master as HEVC at the size the app draws that device's
 #      screen, into an asset-catalog data set marked for the iPhone or iPad
 #      idiom, so App Store thinning sends each device only its own;
@@ -55,20 +56,26 @@ device_of() {
 }
 
 master() { # <recording.mov> <trims> -> path of the lossless master
-  local mov=$1 trims=$2 START=0 ENDCUT=0 CUT=""
+  local mov=$1 trims=$2 START=0 ENDCUT=0 CUT="" HOLD=""
   eval "${trims:-:}"
-  local key=$(print -n "$mov|$START|$ENDCUT|$CUT|$(stat -f %m $mov)" | shasum | cut -c1-12)
+  local key=$(print -n "$mov|$START|$ENDCUT|$CUT|$HOLD|$(stat -f %m $mov)" | shasum | cut -c1-12)
   local m=$CACHE/${mov:t:r}-$key.mkv
   if [[ ! -f $m ]]; then
-    local cutf="" expr="" r
+    local cutf="" holdf="" expr="" r
     if [[ -n $CUT ]]; then
       for r in ${(s:;:)CUT}; do expr+="${expr:++}between(t\\,${r%,*}\\,${r#*,})"; done
       cutf=",select='not($expr)',setpts=N/60/TB"
     fi
+    if [[ -n $HOLD ]]; then # latest first, so earlier frame numbers stay put
+      for r in ${(Oa)${(s:;:)HOLD}}; do
+        holdf+=",loop=loop=$(printf %.0f $(( ${r#*,} * 60 ))):size=1:start=$(printf %.0f $(( ${r%,*} * 60 )))"
+      done
+      holdf+=",setpts=N/60/TB"
+    fi
     local dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 $mov)
     local len=$(python3 -c "print(max(0.5, $dur - $START - $ENDCUT))")
     ffmpeg -v error -y -ss $START -t $len -i $mov -an \
-      -vf "fps=60,mpdecimate=hi=64*4:lo=64*2:frac=0.2:max=20,setpts=N/60/TB${cutf},tpad=stop_mode=clone:stop_duration=1.2,format=yuv420p" \
+      -vf "fps=60,mpdecimate=hi=64*4:lo=64*2:frac=0.2:max=20,setpts=N/60/TB${cutf}${holdf},tpad=stop_mode=clone:stop_duration=1.2,format=yuv420p" \
       -r 60 -c:v ffv1 -level 3 $m.$$.mkv
     mv $m.$$.mkv $m
   fi
