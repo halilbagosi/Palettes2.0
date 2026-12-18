@@ -32,6 +32,13 @@ enum ScreenshotSeed {
         return Set(raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
     }
 
+    /// A What's New recording to play: `export` enters select mode, picks
+    /// the first three palettes and, once Export… is open, turns tags off
+    /// and on; `regenerate` starts Generate with `generateSelection`.
+    static var whatsNewDemo: String? {
+        isActive ? UserDefaults.standard.string(forKey: "whatsNewDemo") : nil
+    }
+
     /// Settings shows iCloud sync as on and signed in (display only).
     static var showsICloudSynced: Bool {
         isActive && UserDefaults.standard.bool(forKey: "screenshotICloudSynced")
