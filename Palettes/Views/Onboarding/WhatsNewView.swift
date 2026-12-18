@@ -57,6 +57,10 @@ struct WhatsNewView: View {
 
     private var page: WhatsNewPage { pages[min(index, pages.count - 1)] }
     private var isLast: Bool { index >= pages.count - 1 }
+    /// The clock, if it is this page's. Right after a turn it still holds
+    /// the last page's, spent, until `startClock` replaces it: run with
+    /// that, the new page would turn at once and skip a page.
+    private var pageClock: PageClock? { clock?.pageID == page.id ? clock : nil }
     private var autoplays: Bool { !voiceOverEnabled && !reduceMotion && scenePhase == .active }
     private var playsClips: Bool { !reduceMotion }
     private var device: WhatsNewDevice {
@@ -81,7 +85,7 @@ struct WhatsNewView: View {
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { sideInsets = $0 }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .background(ScreenSizeReader { screenSize = $0 })
-        .task(id: ClockKey(pageID: page.id, clock: clock, autoplays: autoplays)) { await runClock() }
+        .task(id: ClockKey(pageID: page.id, clock: pageClock, autoplays: autoplays)) { await runClock() }
         .onChange(of: index, initial: true) { _, _ in startClock() }
         // Another device's recording starts over, and so does the page's time.
         .onChange(of: device) { _, _ in startClock() }
@@ -165,7 +169,7 @@ struct WhatsNewView: View {
 
     private var copy: some View {
         VStack(spacing: 14) {
-            WhatsNewPageDots(count: pages.count, current: index, clock: autoplays ? clock : nil, select: go(to:))
+            WhatsNewPageDots(count: pages.count, current: index, clock: autoplays ? pageClock : nil, select: go(to:))
 
             VStack(spacing: 8) {
                 Text(page.title)
@@ -232,7 +236,7 @@ struct WhatsNewView: View {
     }
 
     private func clipStarted(pageID: String, duration: TimeInterval) {
-        guard pageID == page.id, clock == nil else { return }
+        guard pageID == page.id, pageClock == nil else { return }
         clock = PageClock(pageID: pageID, start: .now, duration: duration > 0.5 ? duration : Self.stillDuration)
     }
 
@@ -247,10 +251,10 @@ struct WhatsNewView: View {
     private func runClock() async {
         guard autoplays else { return }
         let pageID = page.id
-        guard let clock else {
+        guard let clock = pageClock else {
             guard pageWaitsForRecording else { return }
             try? await Task.sleep(for: .seconds(Self.clipStartTimeout))
-            guard !Task.isCancelled, page.id == pageID, self.clock == nil else { return }
+            guard !Task.isCancelled, page.id == pageID, pageClock == nil else { return }
             self.clock = PageClock(pageID: pageID, start: .now, duration: Self.stillDuration)
             return
         }
