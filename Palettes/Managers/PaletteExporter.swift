@@ -39,7 +39,11 @@ enum PaletteExporter {
 
     // MARK: - Public API
 
-    static func export(_ palette: PaletteViewModel, as format: PaletteExportFormat) -> String {
+    /// `includeTags` off exports the palette as if no color had a tag: code
+    /// formats name variables after the colors, JSON drops its `"role"`
+    /// fields, and SVG/PDF/PNG leave out the tag line under each swatch.
+    static func export(_ palette: PaletteViewModel, as format: PaletteExportFormat, includeTags: Bool = true) -> String {
+        guard includeTags else { return export(palette.withoutTags, as: format) }
         switch format {
         case .css: return cssString(palette)
         case .scss: return scssString(palette)
@@ -243,13 +247,20 @@ enum PaletteExporter {
         if n == 0 {
             return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"0\" height=\"140\" viewBox=\"0 0 0 140\"></svg>"
         }
-        var body = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"\(width)\" height=\"140\" viewBox=\"0 0 \(width) 140\">"
+        // A third line, the tag, only when some color has one: an untagged
+        // palette's SVG stays exactly as it was.
+        let tags = palette.paletteColors.map { $0.role ?? "" }
+        let height = tags.contains(where: { !$0.isEmpty }) ? 154 : 140
+        var body = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"\(width)\" height=\"\(height)\" viewBox=\"0 0 \(width) \(height)\">"
         for (i, pair) in pairs.enumerated() {
             let x = i * 100
             let textX = x + 50
             body += "<rect x=\"\(x)\" y=\"0\" width=\"100\" height=\"100\" fill=\"\(pair.hex)\"/>"
             body += "<text x=\"\(textX)\" y=\"118\" text-anchor=\"middle\" font-family=\"-apple-system, sans-serif\" font-size=\"10\">\(xmlEscape(pair.displayName))</text>"
             body += "<text x=\"\(textX)\" y=\"132\" text-anchor=\"middle\" font-family=\"ui-monospace, monospace\" font-size=\"9\">\(pair.hex)</text>"
+            if i < tags.count, !tags[i].isEmpty {
+                body += "<text x=\"\(textX)\" y=\"146\" text-anchor=\"middle\" font-family=\"-apple-system, sans-serif\" font-size=\"9\" fill=\"#666666\">\(xmlEscape(tags[i]))</text>"
+            }
         }
         body += "</svg>"
         return body
@@ -331,8 +342,9 @@ enum PaletteExporter {
     // MARK: - Phase 2: PDF
 
     @MainActor
-    static func pdfData(_ palette: PaletteViewModel) -> Data {
+    static func pdfData(_ palette: PaletteViewModel, includeTags: Bool = true) -> Data {
         let pairs = slugSourcesAndHexes(palette)
+        let tags = includeTags ? palette.paletteColors.map { $0.role ?? "" } : []
         let pageBounds = CGRect(x: 0, y: 0, width: 612, height: 792)
         let renderer = UIGraphicsPDFRenderer(bounds: pageBounds)
 
@@ -346,13 +358,14 @@ enum PaletteExporter {
             let titleAttrs: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: UIColor.black]
             let nameAttrs: [NSAttributedString.Key: Any] = [.font: nameFont, .foregroundColor: UIColor.black]
             let hexAttrs: [NSAttributedString.Key: Any] = [.font: hexFont, .foregroundColor: UIColor.darkGray]
+            let tagAttrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: UIColor.gray]
 
             var y: CGFloat = 40
             let title = palette.name as NSString
             title.draw(at: CGPoint(x: 40, y: y), withAttributes: titleAttrs)
             y += 50
 
-            for pair in pairs {
+            for (index, pair) in pairs.enumerated() {
                 let comps = hexComponents(pair.hex)
                 let uiColor = UIColor(
                     red: CGFloat(comps.r) / 255.0,
@@ -370,8 +383,34 @@ enum PaletteExporter {
                 let hex = pair.hex as NSString
                 hex.draw(at: CGPoint(x: 112, y: y + 20), withAttributes: hexAttrs)
 
+                // The tag sits right-aligned on the name's line.
+                if index < tags.count, !tags[index].isEmpty {
+                    let tag = tags[index] as NSString
+                    let size = tag.size(withAttributes: tagAttrs)
+                    tag.draw(at: CGPoint(x: pageBounds.maxX - 40 - size.width, y: y), withAttributes: tagAttrs)
+                }
+
                 y += 56
             }
         }
+    }
+}
+
+extension PaletteViewModel {
+    /// True when at least one color carries a tag (role).
+    var hasTags: Bool {
+        paletteColors.contains { !($0.role ?? "").isEmpty }
+    }
+
+    /// The same palette with every color's tag cleared, for exports made
+    /// with tags left out.
+    var withoutTags: PaletteViewModel {
+        var copy = self
+        copy.paletteColors = paletteColors.map { color in
+            var untagged = color
+            untagged.role = nil
+            return untagged
+        }
+        return copy
     }
 }

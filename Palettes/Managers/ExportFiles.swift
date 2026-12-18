@@ -19,12 +19,46 @@ enum ExportFiles {
     /// `directory`; the result is capped at 80 characters; an empty result falls back to "palette".
     static func write(_ data: Data, baseName: String, ext: String) throws -> URL {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let safe = String(String(baseName.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }).prefix(80))
         let url = directory
-            .appendingPathComponent(safe.isEmpty ? "palette" : safe)
+            .appendingPathComponent(safeName(baseName))
             .appendingPathExtension(ext)
         try data.write(to: url, options: .atomic)
         return url
+    }
+
+    /// Writes several files into one new folder inside `directory`, so a
+    /// batch never overwrites another export. Names are made safe as in
+    /// `write`, and repeats get a suffix ("sunset", "sunset-2"). Returns the
+    /// folder (remove it to clean up) and the files in the order given.
+    static func writeBatch(_ files: [(data: Data, baseName: String)], ext: String) throws -> (folder: URL, files: [URL]) {
+        let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var used: [String: Int] = [:]
+        var urls: [URL] = []
+        for file in files {
+            let base = safeName(file.baseName)
+            let key = base.lowercased()
+            let count = (used[key] ?? 0) + 1
+            used[key] = count
+            let url = folder
+                .appendingPathComponent(count == 1 ? base : "\(base)-\(count)")
+                .appendingPathExtension(ext)
+            try file.data.write(to: url, options: .atomic)
+            urls.append(url)
+        }
+        return (folder, urls)
+    }
+
+    /// `baseName` reduced to letters, numbers, `-` and `_`, capped at 80
+    /// characters, or "palette" when nothing is left.
+    static func safeName(_ baseName: String) -> String {
+        let safe = String(String(baseName.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }).prefix(80))
+        return safe.isEmpty ? "palette" : safe
+    }
+
+    /// A palette name as a file name: lowercased, spaces as hyphens.
+    static func slug(_ name: String) -> String {
+        safeName(name.lowercased().replacingOccurrences(of: " ", with: "-"))
     }
 
     static func remove(_ url: URL) {

@@ -433,6 +433,9 @@ struct ColorsView: View {
                         appData.setColorsFavorite(selectedIDs, favorite: !firstSelectedIsFavorite)
                         exitSelection()
                     },
+                    onShareLink: { LinkSharer.share(colors: selectedColors); exitSelection() },
+                    onSharePNGs: { BatchPNGExport.share(selectedColors); exitSelection() },
+                    onSavePNGsToPhotos: { BatchPNGExport.saveToPhotos(selectedColors); exitSelection() },
                     onCreatePalette: { createPaletteFromSelection() }
                 )
             } else {
@@ -561,8 +564,16 @@ struct ColorsView: View {
         exitSelection()
     }
 
+    /// The selected colors, in the order the library shows them (any no
+    /// longer shown, after a filter change, follow in library order).
+    private var selectedColors: [ColorViewModel] {
+        let shown = displayedColors.filter { selectedIDs.contains($0.id) }
+        let shownIDs = Set(shown.map(\.id))
+        return shown + appData.colors.filter { selectedIDs.contains($0.id) && !shownIDs.contains($0.id) }
+    }
+
     private func shareSelectedColors() {
-        let selected = appData.colors.filter { selectedIDs.contains($0.id) }
+        let selected = selectedColors
         guard !selected.isEmpty else { return }
         let text = selected.map { "\($0.name) (\($0.HEX))" }.joined(separator: "\n")
         ShareSheetPresenter.present(items: [text])

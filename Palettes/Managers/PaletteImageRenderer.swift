@@ -4,8 +4,8 @@ import SwiftUI
 struct PaletteImageRenderer {
 
     @MainActor
-    static func renderImage(for palette: PaletteViewModel, colors: [ColorViewModel]) -> UIImage? {
-        let content = PaletteExportView(palette: palette, colorVMs: colors)
+    static func renderImage(for palette: PaletteViewModel, colors: [ColorViewModel], includeTags: Bool = true) -> UIImage? {
+        let content = PaletteExportView(palette: palette, colorVMs: colors, includeTags: includeTags)
         let renderer = ImageRenderer(content: content.frame(width: 800))
         renderer.scale = 3.0
         return renderer.uiImage
@@ -13,11 +13,17 @@ struct PaletteImageRenderer {
 
     /// The palette with its own color names (no library lookup).
     @MainActor
-    static func renderImage(for palette: PaletteViewModel) -> UIImage? {
+    static func renderImage(for palette: PaletteViewModel, includeTags: Bool = true) -> UIImage? {
         let colorVMs = palette.paletteColors.map {
             ColorViewModel(name: $0.name, color: $0.color, HEX: $0.hex, usedInPalette: true)
         }
-        return renderImage(for: palette, colors: colorVMs)
+        return renderImage(for: palette, colors: colorVMs, includeTags: includeTags)
+    }
+
+    /// The palette as PNG data, ready for a file or the photo library.
+    @MainActor
+    static func pngData(for palette: PaletteViewModel, includeTags: Bool = true) -> Data? {
+        renderImage(for: palette, includeTags: includeTags)?.pngData()
     }
 
     @MainActor
@@ -42,6 +48,14 @@ struct PaletteImageRenderer {
 private struct PaletteExportView: View {
     let palette: PaletteViewModel
     let colorVMs: [ColorViewModel]
+    var includeTags = true
+
+    /// Each column's tag, by index; empty strings for untagged colors, and
+    /// nil when no tag line is drawn at all.
+    private var tags: [String]? {
+        guard includeTags, palette.hasTags else { return nil }
+        return palette.paletteColors.map { $0.role ?? "" }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -53,7 +67,7 @@ private struct PaletteExportView: View {
             .frame(height: 300)
 
             HStack(spacing: 0) {
-                ForEach(Array(colorVMs.enumerated()), id: \.offset) { _, colorVM in
+                ForEach(Array(colorVMs.enumerated()), id: \.offset) { index, colorVM in
                     VStack(spacing: 4) {
                         Text(colorVM.name)
                             .font(.system(size: 13, weight: .semibold))
@@ -61,6 +75,21 @@ private struct PaletteExportView: View {
                         Text(colorVM.HEX)
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundColor(.secondary)
+                        if let tags {
+                            // A blank line keeps untagged columns level.
+                            let tag = index < tags.count ? tags[index] : ""
+                            Text(tag.isEmpty ? " " : tag)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background {
+                                    if !tag.isEmpty {
+                                        Capsule().fill(Color.secondary.opacity(0.15))
+                                    }
+                                }
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
